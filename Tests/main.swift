@@ -69,22 +69,6 @@ func expectNoThrow(_ message: String, body: () throws -> Void) {
     }
 }
 
-// KernelChainVerdict — regression guard for the iOS 17.5.1 no-op: the escape
-// probe cannot see .../Data/System on that device even when kernel R/W works,
-// so "probe failed" must degrade to limited below iOS 26, never to failure.
-expect(KernelChainPolicy.verdict(major: 17, sandboxEscapeReturn: 0, reachable: true) == .full,
-       "escape + probe passes is a full success")
-expect(KernelChainPolicy.verdict(major: 17, sandboxEscapeReturn: 0, reachable: false) == .limited,
-       "iOS 17 without a passing probe is limited")
-expect(KernelChainPolicy.verdict(major: 17, sandboxEscapeReturn: -1, reachable: false) == .limited,
-       "iOS 17 escape failure without a passing probe keeps the 3.2.6 fallback")
-expect(KernelChainPolicy.verdict(major: 17, sandboxEscapeReturn: -1, reachable: true) == .full,
-       "a passing probe is a full success even when escape returned -1")
-expect(KernelChainPolicy.verdict(major: 18, sandboxEscapeReturn: -1, reachable: false) == .limited,
-       "iOS 18 shares the iOS 17 fallback")
-expect(KernelChainPolicy.verdict(major: 26, sandboxEscapeReturn: -1, reachable: false) == .failed,
-       "iOS 26+ never uses the limited fallback")
-
 // ExploitRetryPolicy — a manual tap is an explicit retry; only running and
 // already-succeeded states stay blocked.
 expect(ExploitRetryPolicy.canStart(isRunning: false, isSuccess: false),
@@ -94,41 +78,11 @@ expectFalse(ExploitRetryPolicy.canStart(isRunning: true, isSuccess: false),
 expectFalse(ExploitRetryPolicy.canStart(isRunning: false, isSuccess: true),
             "a succeeded chain is not re-run")
 
-// iOS 17 kernel range
-expect(ExploitSupportPolicy.supportsKernelExploit(major: 17, minor: 0, patch: 0), "17.0 kernel")
-expect(ExploitSupportPolicy.supportsKernelExploit(major: 17, minor: 7, patch: 9), "17.7.x kernel")
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 17, minor: 8, patch: 0), "17.8 not kernel")
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 16, minor: 7, patch: 0), "16.x not kernel")
-
-// iOS 18 kernel range
-expect(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 0, patch: 0), "18.0 kernel")
-expect(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patch: 1), "18.7.1 kernel")
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patch: 2), "18.7.2 not kernel")
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patch: 5), "18.7.5 not kernel")
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patch: 12), "18.7.12 not kernel")
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 8, patch: 0), "18.8 not kernel")
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 19, minor: 0, patch: 0), "19.0 not kernel")
-
-// F-06 drift guard: the user-facing range string and the enforced boundary
-// must describe the same thing. Changing one without the other is exactly the
-// mistake this constant was extracted to prevent.
-expect(ExploitSupportPolicy.verifiedIOS18Range == "18.0–18.7.1",
-       "policy drift: verifiedIOS18Range label is 18.0–18.7.1")
-expect(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patch: 1),
-       "policy drift: the last build named in verifiedIOS18Range must be supported")
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patch: 2),
-            "policy drift: the first build past verifiedIOS18Range must be rejected")
-
-// The patch constant drives the user-facing explanation; it must name the same
-// release that closes the window.
-expect(ExploitSupportPolicy.ios18KernelPatchedAt == "18.7.2",
-       "policy drift: ios18KernelPatchedAt is 18.7.2")
-expect(ExploitSupportPolicy.isIOS18KernelPatched(major: 18, minor: 7, patch: 2),
-       "explain: 18.7.2 is the first patched build")
-expectFalse(ExploitSupportPolicy.isIOS18KernelPatched(major: 18, minor: 7, patch: 1),
-            "explain: 18.7.1 is not patched")
-expectFalse(ExploitSupportPolicy.isIOS18KernelPatched(major: 17, minor: 7, patch: 9),
-            "explain: iOS 17 is not an iOS 18 patched build")
+// iOS 17/18 have no backend after the kernel chain removal.
+expectFalse(ExploitSupportPolicy.isSupported(major: 17, minor: 7, patch: 9, build: "21H16"),
+            "17.7.9 unsupported without kernel chain")
+expectFalse(ExploitSupportPolicy.isSupported(major: 18, minor: 7, patch: 1, build: "22H31"),
+            "18.7.1 unsupported without kernel chain")
 
 // Same guard for the 27 row. `verifiedIOS27Range` had drifted to "27.0–27.2.1"
 // while the code accepted every 27.2.x: the label claimed a patch boundary
@@ -543,8 +497,11 @@ do {
 do {
     let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         .appendingPathComponent("3106-backup-tests-\(UUID().uuidString)", isDirectory: true)
-    let center = BackupCenter(rootURL: root)
+    // Center root is a subdirectory: restore targets inside the backup
+    // store itself are refused by the record-path validation.
+    let center = BackupCenter(rootURL: root.appendingPathComponent("center", isDirectory: true))
     let fileManager = FileManager.default
+    try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
     let target = root.appendingPathComponent("target.txt")
     try Data("original".utf8).write(to: target)
 
@@ -582,6 +539,51 @@ do {
 
     let manual = try center.manualBackup(target: target, feature: .file, label: "manual")
     expect(manual.kind == .manual, "manual backup is recorded")
+
+    // Audit hardening round 2: forged caller-supplied records cannot drive
+    // restore/delete; only the manifest copy's paths are honored.
+    expect(BackupRecord.isSafePayloadRelativePath("Versions/20260101-x/payload"),
+           "minted payload path is safe")
+    expectFalse(BackupRecord.isSafePayloadRelativePath("../outside/payload"),
+                "payload traversal is refused")
+    expectFalse(BackupRecord.isSafePayloadRelativePath("/etc/passwd"),
+                "absolute payload path is refused")
+    expectFalse(BackupRecord.isSafePayloadRelativePath("Versions/x/record.json"),
+                "non-payload leaf is refused")
+    expectFalse(BackupRecord.isSafeTargetPath("relative/path.txt", rootURL: center.rootURL),
+                "relative restore target is refused")
+    expectFalse(BackupRecord.isSafeTargetPath(
+        center.rootURL.appendingPathComponent("manifest.json").path, rootURL: center.rootURL),
+                "restore target inside backup root is refused")
+    let forged = BackupRecord(
+        id: manual.id, kind: .manual, feature: .file,
+        targetPath: root.appendingPathComponent("victim.txt").path,
+        containerPath: nil, bundleID: nil,
+        payloadRelativePath: "../../victim/payload",
+        sha256: manual.sha256, byteCount: manual.byteCount,
+        fileDevice: nil, fileInode: nil, createdAt: Date(),
+        reason: "forged", appVersion: "0", osBuild: "", pinned: false
+    )
+    try Data("victim".utf8).write(to: root.appendingPathComponent("victim.txt"))
+    try center.restore(forged)
+    expect((try? String(contentsOf: root.appendingPathComponent("victim.txt"), encoding: .utf8)) == "victim",
+           "forged record cannot redirect restore to another target")
+    expect((try? String(contentsOf: target, encoding: .utf8)) == "original",
+           "restore uses manifest record paths, not caller-supplied ones")
+    let forgedOriginal = BackupRecord(
+        id: original.id, kind: .version, feature: .file,
+        targetPath: original.targetPath, containerPath: nil, bundleID: nil,
+        payloadRelativePath: "../../victim/payload",
+        sha256: original.sha256, byteCount: original.byteCount,
+        fileDevice: nil, fileInode: nil, createdAt: Date(),
+        reason: "forged", appVersion: "0", osBuild: "", pinned: false
+    )
+    do {
+        try center.delete(forgedOriginal)
+        expect(false, "forged kind cannot make an original deletable")
+    } catch {
+        expect(true, "forged kind cannot make an original deletable")
+    }
 
     let journalTarget = root.appendingPathComponent("journal.txt")
     try Data("before".utf8).write(to: journalTarget)
@@ -945,6 +947,23 @@ do {
            "offline reason maps to its key")
     expect(AppUpdateChecker.FailureReason.httpStatus(403).localizationKey == "update.failure.http",
            "http-status reason maps to its key")
+
+    // Offer URLs are remote input: only this repo's Gitee release paths open.
+    expect(AppUpdateChecker.validatedOfferURL(
+        URL(string: "https://gitee.com/tangzhanyuan/3106/releases/tag/v9.9.9")!
+    ) != nil, "update URL: own Gitee release page accepted")
+    expect(AppUpdateChecker.validatedOfferURL(
+        URL(string: "https://gitee.com/other/3106/releases/tag/v9.9.9")!
+    ) == nil, "update URL: other repo refused")
+    expect(AppUpdateChecker.validatedOfferURL(
+        URL(string: "https://example.com/tangzhanyuan/3106/releases/x.ipa")!
+    ) == nil, "update URL: other host refused")
+    expect(AppUpdateChecker.validatedOfferURL(
+        URL(string: "http://gitee.com/tangzhanyuan/3106/releases/x.ipa")!
+    ) == nil, "update URL: plain http refused")
+    expect(AppUpdateChecker.validatedOfferURL(
+        URL(string: "https://gitee.com:8443/tangzhanyuan/3106/releases/x.ipa")!
+    ) == nil, "update URL: non-443 port refused")
 }
 
 // MARK: - TaskCancellation (stage 1, WCF-1)
@@ -1011,6 +1030,23 @@ do {
                                                purpose: "t", createdAt: now.addingTimeInterval(-8 * 24 * 3600),
                                                retention: .days7)
     expect(expiredDays7.isExpired(now: now), "7d lease of 8d expired")
+
+    // Audit hardening round 2: ledger paths outside own tmp never sweep.
+    let tmpRoot = "/private/var/mobile/Containers/Data/Application/OWN/tmp"
+    expect(TempSpaceRegistry.isSafeScratchPath(tmpRoot + "/3106-cfg-export-x",
+                                               temporaryRoots: [tmpRoot]),
+           "own-tmp scratch path is safe")
+    expectFalse(TempSpaceRegistry.isSafeScratchPath(tmpRoot, temporaryRoots: [tmpRoot]),
+                "tmp root itself is not deletable scratch")
+    expectFalse(TempSpaceRegistry.isSafeScratchPath(
+        "/private/var/mobile/Containers/Data/Application/OTHER/Documents",
+        temporaryRoots: [tmpRoot]), "other app container is refused")
+    expectFalse(TempSpaceRegistry.isSafeScratchPath(tmpRoot + "/../Documents",
+                                                    temporaryRoots: [tmpRoot]),
+                "traversal out of tmp is refused")
+    expectFalse(TempSpaceRegistry.isSafeScratchPath("/private/var/mobile/Library",
+                                                    temporaryRoots: [tmpRoot]),
+                "Library is refused")
 }
 
 // MARK: - TextPagination (stage 1, W4)
@@ -1473,6 +1509,20 @@ do {
         "retry: heals with exactly one re-grant cycle and one retry"
     )
 
+    var releasedHandles: [Int64] = []
+    grantCalls = 0
+    attempts = 0
+    let healedWithRelease = try GrantRetry.withRetry(
+        directory: "/tmp/x", backend: "worse_query", grant: grant,
+        invalidate: invalidate, release: { releasedHandles.append($0) }
+    ) {
+        attempts += 1
+        if attempts == 1 { throw POSIXError(POSIXErrorCode.EPERM) }
+        return "healed"
+    }
+    expect(healedWithRelease == "healed" && releasedHandles == [42, 42],
+           "retry: first and retry grants are both released")
+
     grantCalls = 0
     invalidateCalls = 0
     struct UnrelatedError: Error {}
@@ -1833,56 +1883,6 @@ expect(PermissionPolicy.isCurrent(0o10755, preset: 0o755),
 expect(PermissionPolicy.presetLabel(0o555) == "0555 · r-xr-xr-x",
        "label shows octal and symbolic together")
 
-// MARK: - A10 chip gate (F-08)
-//
-// A10 Fusion hangs inside the kernel chain on iOS 17. This is a chip gate, not
-// an OS gate: the same iOS 17 version works on every other chip family, so the
-// guard must be narrow enough not to shadow the existing version rules.
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 17, minor: 7, patch: 9, isA10: true),
-            "A10 + iOS 17.7 is refused")
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 17, minor: 0, patch: 0, isA10: true),
-            "A10 + iOS 17.0 is refused")
-expect(ExploitSupportPolicy.supportsKernelExploit(major: 17, minor: 7, patch: 9),
-       "non-A10 + iOS 17.7 still allowed (default arg preserved)")
-expect(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 0, patch: 0, isA10: true),
-       "A10 + iOS 18.0 follows the normal rule")
-expect(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patch: 1, isA10: true),
-       "A10 + iOS 18.7.1 follows the normal rule")
-expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patch: 2, isA10: true),
-            "A10 + iOS 18.7.2 refused by the version rule, not the chip rule")
-
-// The A10 gate only removes kernel access; 26.x backends are unaffected
-// because they never use the kernel chain.
-expect(ExploitSupportPolicy.isSupported(major: 26, minor: 0, patch: 0, build: "any", isA10: true),
-       "A10 does not lose bad_query on 26.0")
-expectFalse(ExploitSupportPolicy.isSupported(major: 17, minor: 7, patch: 9, build: "any", isA10: true),
-            "A10 + iOS 17 has no backend left, so it is unsupported")
-
-// DeviceCPU.isA10(family:) is the testable half; the sysctl call is not.
-// The literal must match CPUFAMILY_ARM_HURRICANE in mach/machine.h and in
-// kexploit/machine_info.h — 0x2C91A47E is Typhoon (A8) and would disable the
-// A10 + iOS 17 guard on every real A10 device.
-expect(DeviceCPU.isA10(family: DeviceCPU.a10Family), "A10 family id recognised")
-expect(DeviceCPU.a10Family == 0x67CEEE93, "A10 family literal is Hurricane")
-expectFalse(DeviceCPU.isA10(family: DeviceCPU.typhoonFamily), "Typhoon (A8) is not A10")
-expect(DeviceCPU.typhoonFamily == 0x2C91A47E, "Typhoon literal matches Apple's header")
-expectFalse(DeviceCPU.isA10(family: 0x07D34B9F), "Vortex/Tempest (A12) is not A10")
-expectFalse(DeviceCPU.isA10(family: nil), "unreadable cpu family is not A10")
-
-// Rejection copy: A10+iOS 17 must produce its own explanation rather than the
-// generic "iOS X is unsupported" text, which would wrongly imply an OS update
-// is the fix.
-let a10Reason = RejectionReason.make(
-    major: 17, minor: 7, patch: 9, build: "21H16", osVersion: "iOS 17.7.9 (21H16)", isA10: true
-)
-expect(a10Reason != nil, "A10 + iOS 17 yields a rejection reason")
-expect(a10Reason?.arguments.isEmpty == true, "the A10 copy needs no version interpolation")
-expect(a10Reason?.key != "status.unsupported_reason",
-       "A10 rejection uses its own key, not the generic OS one")
-expect(RejectionReason.make(
-    major: 17, minor: 7, patch: 9, build: "21H16", osVersion: "iOS 17.7.9 (21H16)"
-) == nil, "non-A10 + iOS 17.7 has no rejection")
-
 // 27.3 rejection copy must name both whitelisted builds (beta 1 on
 // worse_query / RC on hotd0g) — an unlisted build has to say which builds
 // actually work.
@@ -1895,54 +1895,6 @@ expect(ios273Reason?.arguments == ["24C5037i, 24C69"],
 expect(RejectionReason.make(
     major: 27, minor: 3, patch: 0, build: "24C69", osVersion: "iOS 27.3 (24C69)"
 ) == nil, "27.3 RC 24C69 is supported via hotd0g")
-
-// MARK: - JailbreakDetector (F-09)
-//
-// Substring matching, not path equality: rootless jailbreaks remap the
-// bootstrap under /var/jb, so exact paths would miss the common case.
-expect(JailbreakDetector.isJailbroken(imagePaths: ["/usr/lib/libsubstitute.dylib"]),
-       "Substitute detected")
-expect(JailbreakDetector.isJailbroken(imagePaths: ["/usr/lib/substrate/SubstrateLoader.dylib"]),
-       "Cydia Substrate detected")
-expect(JailbreakDetector.isJailbroken(
-    imagePaths: ["/var/jb/Library/MobileSubstrate/DynamicLibraries/ElleKit.dylib"]
-), "ElleKit under /var/jb detected")
-expect(JailbreakDetector.isJailbroken(imagePaths: ["/usr/lib/libhooker.dylib"]),
-       "libhooker detected")
-expect(JailbreakDetector.isJailbroken(imagePaths: ["/var/jb/usr/lib/libpthread.dylib"]),
-       "bare /var/jb prefix detected")
-expectFalse(JailbreakDetector.isJailbroken(imagePaths: []),
-            "empty image list is not jailbroken")
-expectFalse(JailbreakDetector.isJailbroken(imagePaths: [
-    "/System/Library/Frameworks/Foundation.framework/Foundation",
-    "/usr/lib/libSystem.B.dylib",
-    "/private/var/containers/Bundle/Application/3106.app/3106",
-]), "stock system images are clean")
-
-// Substring matching has a known false-positive shape: any path containing an
-// indicator string matches. That is accepted deliberately — a false positive
-// costs one capability on a device that is probably jailbroken anyway, while a
-// false negative reports a verdict it cannot stand behind.
-expect(JailbreakDetector.isJailbroken(imagePaths: ["/usr/lib/libsubstitute_helper"]),
-       "substring match is intentionally broad")
-expectFalse(JailbreakDetector.isJailbroken(imagePaths: ["/usr/lib/libobjc.A.dylib"]),
-            "unrelated system library is clean")
-
-expect(JailbreakDetector.matchedIndicator(imagePaths: ["/usr/lib/libobjc.A.dylib",
-                                                     "/var/jb/Library/ElleKit.dylib"]) != nil,
-       "matchedIndicator reports the hit")
-expect(JailbreakDetector.matchedIndicator(imagePaths: ["/usr/lib/libobjc.A.dylib"]) == nil,
-       "matchedIndicator is nil on a clean list")
-
-// The refusal rule is scoped to the kernel backend.
-expect(JailbreakDetector.refusesKernelChain(isJailbroken: true, isKernelBackend: true),
-       "jailbroken + kernel → refuse")
-expectFalse(JailbreakDetector.refusesKernelChain(isJailbroken: false, isKernelBackend: true),
-            "clean + kernel → run")
-expectFalse(JailbreakDetector.refusesKernelChain(isJailbroken: true, isKernelBackend: false),
-            "jailbroken + system backend → still run (verdict stays attributable)")
-expectFalse(JailbreakDetector.refusesKernelChain(isJailbroken: false, isKernelBackend: false),
-            "clean + system backend → run")
 
 // MARK: - RegionKeyPolicy (F-10)
 //
@@ -2112,6 +2064,10 @@ expect(WiFiSharePolicy.containedPath("/%2e%2e/escape.txt", within: shareRoot) ==
        "percent-encoded traversal is refused before decoding")
 expect(WiFiSharePolicy.containedPath("photo.jpg", within: shareRoot) == nil,
        "a relative target is refused (no leading slash)")
+expect(WiFiSharePolicy.containedPath("/", within: shareRoot) == nil,
+       "wifi path=/ must not resolve to the share root (upload parent escape)")
+expect(WiFiSharePolicy.containedPath("/", within: shareRoot, allowRoot: true) != nil,
+       "wifi zip may address the share root")
 
 // Upload naming: never overwrite.
 let taken: Set<String> = ["report.txt"]
@@ -2131,22 +2087,6 @@ expect(WiFiSharePolicy.uniqueDestination(for: "a.tar.gz", existing: { $0 == "a.t
 expect(WiFiSharePolicy.portRange.first == 8080, "starts at 8080")
 expect(WiFiSharePolicy.portRange.last == 8090, "spans eleven ports")
 expect(WiFiSharePolicy.maximumZipBytes == 2 * 1024 * 1024 * 1024, "zip cap is 2 GB")
-
-// MARK: - Explicit unlock predicate (F-14)
-//
-// The kernel chain used to run at launch. The rule that replaced it must stay
-// narrow: only the kernel backend needs an unlock event, because bad_query and
-// worse_query grant access through system APIs that need no exploit. If this
-// predicate widened, every iOS 26/27 user would see a banner for a step that
-// does nothing.
-expect(ExploitSupportPolicy.requiresExplicitUnlock(isKernelBackend: true, hasAccess: false),
-       "kernel backend without access needs an unlock")
-expectFalse(ExploitSupportPolicy.requiresExplicitUnlock(isKernelBackend: true, hasAccess: true),
-            "an already-unlocked kernel device shows no banner")
-expectFalse(ExploitSupportPolicy.requiresExplicitUnlock(isKernelBackend: false, hasAccess: false),
-            "bad_query / worse_query never need an unlock")
-expectFalse(ExploitSupportPolicy.requiresExplicitUnlock(isKernelBackend: false, hasAccess: true),
-            "a working system backend needs no unlock either")
 
 // MARK: - IOSurface UAF probe verdict mapping (spec 05-00)
 //
@@ -2534,6 +2474,11 @@ expect(AdLockSentinel.isLockedDirectory(atPath: adSentinelDirectory.path),
         "a direct sentinel marks the directory locked")
 expect(AdLockSentinel.containsLockedDirectory(inSubtree: adSentinelRoot.path),
         "a nested sentinel protects the whole subtree")
+// Budget exhaustion fails closed: an unscanned remainder counts as locked
+// so the cleaner skips the subtree instead of hollowing it out.
+expect(AdLockSentinel.containsLockedDirectory(inSubtree: adSentinelRoot.path,
+                                              maximumEntries: 0),
+        "sentinel scan budget exhaustion fails closed")
 try? FileManager.default.removeItem(at: adSentinelRoot)
 
 // MARK: - Gestalt boot safety (spec 07-00)
@@ -2672,7 +2617,7 @@ expect(FileEditSafetyPolicy.blockedReason(
     for: "/System/Library/CoreServices/SystemVersion.plist"
 ) == "filereplace.blocked.prefix", "system files stay read-only")
 
-runExtraTests_kernel()
+runExtraTests_supportPolicy()
 runExtraTests_mg()
 runExtraTests_fs()
 runExtraTests_container()

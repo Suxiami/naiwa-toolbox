@@ -52,6 +52,11 @@ enum MigrationConfigBackupService {
     /// (TempSpaceRegistry lease, session retention).
     static func exportPackage(app: InstalledApp, plistOnly: Bool,
                               token: CancellationToken? = nil) throws -> URL {
+        guard ContainerStore.isApplicationContainerPath(app.containerPath),
+              ContainerStore.containerMatchesBundle(path: app.containerPath,
+                                                    bundleID: app.bundleID) else {
+            throw ConfigError.archiveInvalid("container does not match bundle")
+        }
         let prefsRoot = (app.containerPath as NSString).appendingPathComponent("Library/Preferences")
         let fm = FileManager.default
         guard fm.fileExists(atPath: prefsRoot) else {
@@ -293,8 +298,17 @@ enum MigrationConfigBackupService {
         guard !app.containerPath.isEmpty else {
             throw ConfigError.archiveInvalid("empty target container")
         }
-        let containerPath = ContainerStore.resolveAppContainerPath(bundleID: app.bundleID)
-            ?? app.containerPath
+        // No fallback to the caller-supplied path: an unresolved or
+        // mismatched container must abort, never write into a guessed one.
+        guard let containerPath = ContainerStore.resolveAppContainerPath(bundleID: app.bundleID),
+              ContainerStore.isApplicationContainerPath(containerPath),
+              ContainerStore.containerMatchesBundle(path: containerPath,
+                                                    bundleID: app.bundleID) else {
+            throw ConfigError.archiveInvalid("container does not match bundle")
+        }
+        guard !AppSaveBackupService.protectedBundleIDs.contains(app.bundleID) else {
+            throw ConfigError.archiveInvalid("protected bundle")
+        }
         guard !AppRunStateProbe.isRunning(bundleID: app.bundleID) else {
             throw ConfigError.archiveInvalid(NSLocalizedString("migration.error.running_apps", comment: ""))
         }

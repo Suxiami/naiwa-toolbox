@@ -51,17 +51,26 @@ enum PFXPreferenceStore {
         }
     }
 
-    static func snapshotFileURL(for domain: PFXPreferenceDomain) -> URL {
+    /// Snapshot file for one page scope. The pre-scope shared file was
+    /// `latest.json`; scoped snapshots live beside it as `<scope>.json` so
+    /// pages sharing a domain (Liquid Glass / System Tweaks on
+    /// `.GlobalPreferences`) never restore or delete each other's baseline.
+    static func snapshotFileURL(for domain: PFXPreferenceDomain, scope: String = "default") -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let safeScope = scope.unicodeScalars
+            .filter { CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" }
+            .map { Character($0) }
+        let fileName = (safeScope.isEmpty || scope == "default")
+            ? "latest.json"
+            : String(safeScope) + ".json"
         return base
             .appendingPathComponent("3106/FeatureBackups", isDirectory: true)
             .appendingPathComponent(domain.snapshotDirectoryName, isDirectory: true)
-            .appendingPathComponent("latest.json", isDirectory: false)
+            .appendingPathComponent(fileName, isDirectory: false)
     }
 
-    static func loadSnapshot(for domain: PFXPreferenceDomain) -> PFXPreferenceSnapshot? {
-        let url = snapshotFileURL(for: domain)
+    private static func readSnapshotFile(_ url: URL, domain: PFXPreferenceDomain) -> PFXPreferenceSnapshot? {
         guard let data = try? Data(contentsOf: url),
               let snapshot = try? PFXPreferenceCore.decodeSnapshot(from: data),
               snapshot.domain == domain else {
@@ -70,8 +79,53 @@ enum PFXPreferenceStore {
         return snapshot
     }
 
-    static func hasSnapshot(for domain: PFXPreferenceDomain) -> Bool {
-        loadSnapshot(for: domain) != nil
+    /// Loads the snapshot for `scope`. When only a legacy shared
+    /// (`latest.json`) snapshot exists, it is split by `ownedKeys`: this page
+    /// sees only its own keys, so a legacy snapshot can never restore another
+    /// page's keys. Returns nil when nothing is tracked for this scope.
+    static func loadSnapshot(
+        for domain: PFXPreferenceDomain,
+        scope: String = "default",
+        ownedKeys: Set<String>? = nil
+    ) -> PFXPreferenceSnapshot? {
+        if let scoped = readSnapshotFile(snapshotFileURL(for: domain, scope: scope), domain: domain) {
+            var snapshot = scoped
+            snapshot.scope = scope
+            if let ownedKeys {
+                snapshot = snapshot.filtered(to: ownedKeys)
+                if snapshot.ownedKeys.isEmpty { return nil }
+            }
+            return snapshot
+        }
+        guard scope != "default",
+              let legacy = readSnapshotFile(snapshotFileURL(for: domain), domain: domain) else {
+            return nil
+        }
+        var split = legacy.filtered(to: ownedKeys ?? legacy.ownedKeys)
+        split.scope = scope
+        return split.ownedKeys.isEmpty ? nil : split
+    }
+
+    static func hasSnapshot(
+        for domain: PFXPreferenceDomain,
+        scope: String = "default",
+        ownedKeys: Set<String>? = nil
+    ) -> Bool {
+        loadSnapshot(for: domain, scope: scope, ownedKeys: ownedKeys) != nil
+    }
+
+    /// Removes `keys` from a legacy shared snapshot after this scope has
+    /// taken over its own baseline, so the legacy file cannot resurrect
+    /// already-restored keys on the next load. Other pages' keys stay.
+    private static func pruneLegacySnapshot(domain: PFXPreferenceDomain, removing keys: Set<String>) {
+        let url = snapshotFileURL(for: domain)
+        guard let legacy = readSnapshotFile(url, domain: domain) else { return }
+        let remaining = legacy.filtered(to: legacy.ownedKeys.subtracting(keys))
+        if remaining.ownedKeys.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+        } else if let data = try? PFXPreferenceCore.encodeSnapshot(remaining) {
+            try? data.write(to: url, options: [.atomic])
+        }
     }
 
     /// Applies a sparse patch (`nil` = remove key) to `domain.plist`:
@@ -86,10 +140,13 @@ enum PFXPreferenceStore {
     static func applyChanges(
         _ domain: PFXPreferenceDomain,
         changes: [String: Any?],
-        snapshotOwnedKeys: Set<String>
+        snapshotOwnedKeys: Set<String>,
+        scope: String = "default"
     ) throws -> UUID {
         guard !changes.isEmpty else {
-            if let existing = loadSnapshot(for: domain) { return existing.snapshotID }
+            if let existing = loadSnapshot(for: domain, scope: scope, ownedKeys: snapshotOwnedKeys) {
+                return existing.snapshotID
+            }
             throw PFXPreferenceStoreError.invalidPlistValues
         }
 
@@ -107,14 +164,20 @@ enum PFXPreferenceStore {
             let fileExisted = FileManager.default.fileExists(atPath: domain.plistPath)
             let current = try readDiskDictionary(domain)
 
-            let existingSnapshot = loadSnapshot(for: domain)
+            let existingSnapshot = loadSnapshot(for: domain, scope: scope, ownedKeys: effectiveOwnedKeys)
             let snapshot = PFXPreferenceCore.makeSnapshot(
                 domain: domain,
+                scope: scope,
                 ownedKeys: effectiveOwnedKeys,
                 current: current,
                 existing: existingSnapshot
             )
             try saveSnapshot(snapshot)
+            // Settings transfer must not prune the legacy snapshot: pages
+            // still restore their pre-transfer baseline from it.
+            if scope != "default" && scope != "transfer" {
+                pruneLegacySnapshot(domain: domain, removing: effectiveOwnedKeys)
+            }
 
             let merged = PFXPreferenceCore.applyingChanges(current, changes: changes)
             guard PFXPreferenceCore.isValidPlistDictionary(merged) else {
@@ -146,8 +209,12 @@ enum PFXPreferenceStore {
     /// (removing keys that were absent at snapshot time) on top of the CURRENT
     /// disk plist, then clears the page snapshot. Unrelated keys are untouched.
     @discardableResult
-    static func restoreOwned(domain: PFXPreferenceDomain) throws -> UUID {
-        guard let snapshot = loadSnapshot(for: domain) else {
+    static func restoreOwned(
+        domain: PFXPreferenceDomain,
+        scope: String = "default",
+        ownedKeys: Set<String>? = nil
+    ) throws -> UUID {
+        guard let snapshot = loadSnapshot(for: domain, scope: scope, ownedKeys: ownedKeys) else {
             throw PFXPreferenceStoreError.snapshotUnavailable
         }
         return try restore(snapshot: snapshot)
@@ -156,10 +223,20 @@ enum PFXPreferenceStore {
     /// Fallback / explicit key-clear restore: removes `keys` from `domain` (used
     /// by Watch pairing "restore restrictions" when no snapshot is available).
     @discardableResult
-    static func removeKeys(domain: PFXPreferenceDomain, keys: Set<String>, snapshotOwnedKeys: Set<String>) throws -> UUID {
+    static func removeKeys(
+        domain: PFXPreferenceDomain,
+        keys: Set<String>,
+        snapshotOwnedKeys: Set<String>,
+        scope: String = "default"
+    ) throws -> UUID {
         var changes: [String: Any?] = [:]
         for key in keys { changes.updateValue(nil, forKey: key) }
-        return try applyChanges(domain, changes: changes, snapshotOwnedKeys: snapshotOwnedKeys.union(keys))
+        return try applyChanges(
+            domain,
+            changes: changes,
+            snapshotOwnedKeys: snapshotOwnedKeys.union(keys),
+            scope: scope
+        )
     }
 
     /// Batch import helper used by SettingsTransfer: pre-flights safety policy on
@@ -176,7 +253,12 @@ enum PFXPreferenceStore {
         for domain in changesByDomain.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
             guard let changes = changesByDomain[domain], !changes.isEmpty else { continue }
             let owned = ownedKeysByDomain[domain] ?? Set(changes.keys)
-            result[domain] = try applyChanges(domain, changes: changes, snapshotOwnedKeys: owned)
+            result[domain] = try applyChanges(
+                domain,
+                changes: changes,
+                snapshotOwnedKeys: owned,
+                scope: "transfer"
+            )
         }
         return result
     }
@@ -211,7 +293,10 @@ enum PFXPreferenceStore {
             )
             flushDaemon(domain)
             postDarwinNotifications(for: domain)
-            try? removeSnapshotFiles(for: domain)
+            try? removeSnapshotFiles(for: domain, scope: snapshot.scope)
+            if snapshot.scope != "default" {
+                pruneLegacySnapshot(domain: domain, removing: snapshot.ownedKeys)
+            }
             return snapshot.snapshotID
         }
     }
@@ -264,15 +349,15 @@ enum PFXPreferenceStore {
     }
 
     private static func saveSnapshot(_ snapshot: PFXPreferenceSnapshot) throws {
-        let url = snapshotFileURL(for: snapshot.domain)
+        let url = snapshotFileURL(for: snapshot.domain, scope: snapshot.scope)
         let dir = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let data = try PFXPreferenceCore.encodeSnapshot(snapshot)
         try data.write(to: url, options: [.atomic])
     }
 
-    private static func removeSnapshotFiles(for domain: PFXPreferenceDomain) throws {
-        let url = snapshotFileURL(for: domain)
+    private static func removeSnapshotFiles(for domain: PFXPreferenceDomain, scope: String = "default") throws {
+        let url = snapshotFileURL(for: domain, scope: scope)
         if FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.removeItem(at: url)
         }

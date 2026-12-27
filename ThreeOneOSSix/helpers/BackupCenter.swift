@@ -53,6 +53,34 @@ struct BackupRecord: Codable, Identifiable, Equatable {
     func payloadURL(rootURL: URL) -> URL {
         rootURL.appendingPathComponent(payloadRelativePath)
     }
+
+    /// Payload paths are only ever minted by BackupCenter itself as
+    /// `<Originals|Versions|Manual>/.../payload`. Anything else (absolute,
+    /// `..` traversal, other roots) means a forged/tampered manifest and
+    /// must never be read from or deleted.
+    static func isSafePayloadRelativePath(_ path: String) -> Bool {
+        guard !path.isEmpty, !path.hasPrefix("/"), !path.contains("\0") else { return false }
+        let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard components.count >= 3,
+              ["Originals", "Versions", "Manual"].contains(components[0]),
+              components.last == "payload" else { return false }
+        return components.allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+
+    /// Restore targets are absolute file paths outside the backup root
+    /// itself. Reject relative/traversal spellings and anything inside the
+    /// backup store (restoring over manifest/payloads would corrupt it).
+    static func isSafeTargetPath(_ path: String, rootURL: URL) -> Bool {
+        guard path.hasPrefix("/"), !path.contains("\0") else { return false }
+        let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard components.allSatisfy({ $0 != "." && $0 != ".." }) else { return false }
+        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+        guard standardized != "/", standardized == path || standardized == (path as NSString).standardizingPath else {
+            return false
+        }
+        let root = rootURL.standardizedFileURL.path
+        return standardized != root && !standardized.hasPrefix(root + "/")
+    }
 }
 
 struct BackupJournal: Codable, Identifiable, Equatable {
@@ -133,6 +161,11 @@ final class BackupCenter {
     /// osBuild and identity compatibility checks before MG restores/journals.
     /// Kept as a closure so BackupCenter stays self-contained in the harness.
     static var preRestoreValidator: ((BackupRecord, Data) throws -> Void)?
+
+    /// Hook registered by MobileGestaltService so MG whole-file restores run
+    /// under the shared Gestalt exclusive lock (same closure pattern as
+    /// `preRestoreValidator`, keeping BackupCenter harness-compilable).
+    static var gestaltExclusiveAccess: ((() throws -> Void) throws -> Void)?
 
     /// True only for an actual MobileGestalt cache plist path, never for other
     /// files that merely use the `.gestalt` backup feature label.
@@ -467,12 +500,31 @@ final class BackupCenter {
 
     // MARK: Restore / delete / pin
 
-    func restore(_ record: BackupRecord) throws {
+    func restore(_ passedRecord: BackupRecord) throws {
+        // MobileGestalt whole-file restore must serialize with every other
+        // Gestalt writer (preset/region/field/FullBackup) on the shared
+        // exclusive lock; take it BEFORE the center lock to match the
+        // GestaltPlistIO -> VerifiedFileWriter -> BackupCenter lock order.
+        if Self.isMobileGestaltTarget(passedRecord.targetPath),
+           let gate = Self.gestaltExclusiveAccess {
+            try gate { try restoreLocked(passedRecord) }
+        } else {
+            try restoreLocked(passedRecord)
+        }
+    }
+
+    private func restoreLocked(_ passedRecord: BackupRecord) throws {
         lock.lock()
         defer { lock.unlock() }
 
-        guard manifest.records.contains(where: { $0.id == record.id }) else {
-            throw BackupError.recordMissing(record.id.uuidString)
+        // Never trust caller-supplied fields: the manifest copy is the only
+        // record whose paths/hash may drive a restore.
+        guard let record = manifest.records.first(where: { $0.id == passedRecord.id }) else {
+            throw BackupError.recordMissing(passedRecord.id.uuidString)
+        }
+        guard BackupRecord.isSafePayloadRelativePath(record.payloadRelativePath),
+              BackupRecord.isSafeTargetPath(record.targetPath, rootURL: rootURL) else {
+            throw BackupError.restoreFailed("unsafe backup record path \(record.id.uuidString)")
         }
         let payload = record.payloadURL(rootURL: rootURL)
         let payloadInfo = try regularFileIdentity(payload)
@@ -693,14 +745,19 @@ final class BackupCenter {
         try saveManifestLocked()
     }
 
-    func delete(_ record: BackupRecord) throws {
+    func delete(_ passedRecord: BackupRecord) throws {
         lock.lock()
         defer { lock.unlock() }
+        // Manifest copy only: a forged passed record must not be able to
+        // relabel an original as deletable or point deletion outside root.
+        guard let record = manifest.records.first(where: { $0.id == passedRecord.id }) else {
+            throw BackupError.recordMissing(passedRecord.id.uuidString)
+        }
         guard record.kind != .original else {
             throw BackupError.originalIsProtected(record.targetPath)
         }
-        guard manifest.records.contains(where: { $0.id == record.id }) else {
-            throw BackupError.recordMissing(record.id.uuidString)
+        guard BackupRecord.isSafePayloadRelativePath(record.payloadRelativePath) else {
+            throw BackupError.restoreFailed("unsafe backup payload path \(record.id.uuidString)")
         }
         let payload = record.payloadURL(rootURL: rootURL)
         let directory = payload.deletingLastPathComponent()
@@ -1177,6 +1234,8 @@ final class BackupCenter {
         }
         guard !removal.isEmpty else { return }
         for record in removal {
+            // Forged manifest entries never drive recursive deletion.
+            guard BackupRecord.isSafePayloadRelativePath(record.payloadRelativePath) else { continue }
             let directory = record.payloadURL(rootURL: rootURL).deletingLastPathComponent()
             try? fileManager.removeItem(at: directory)
         }

@@ -20,6 +20,7 @@ struct PFXCameraSwitchesView: View {
                 "cameraFeatures": "pfx.cam.group.features"
             ],
             ownedKeys: PFXCameraSwitchesCore.allOwnedKeys,
+            snapshotScope: "camera",
             effectNoticeKey: "pfx.cam.effect_notice",
             riskNoticeKey: "pfx.cam.risk_notice",
             restoreSuccessKey: "pfx.cam.restore_done",

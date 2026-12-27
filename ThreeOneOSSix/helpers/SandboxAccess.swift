@@ -2,13 +2,11 @@ import Foundation
 
 /// The container-access backend selected for the running OS.
 ///
-/// - `kernel`: iOS 17/18 kernel exploit chain (unchanged from 3105).
 /// - `badQuery`: the original bad_query grant for iOS 26.0–26.6.1.
 /// - `worseQuery`: worse_query sandbox escape for iOS 26.7+ and 27.x.
 /// - `hotd0g`: hotd0g sandbox escape for iOS 27.3 builds past the worse_query
 ///   patch (build-gated, spec 08-00-hotd0g-backend).
 enum SandboxBackend: String {
-    case kernel
     case badQuery
     case worseQuery
     case hotd0g
@@ -16,7 +14,6 @@ enum SandboxBackend: String {
 
     var displayName: String {
         switch self {
-        case .kernel: return "kernel"
         case .badQuery: return "bad_query"
         case .worseQuery: return "worse_query"
         case .hotd0g: return "hotd0g"
@@ -30,14 +27,6 @@ enum SandboxBackend: String {
 enum SandboxAccess {
     static var backend: SandboxBackend {
         let v = AppInfo.versionTuple
-        if ExploitSupportPolicy.supportsKernelExploit(
-            major: v.major,
-            minor: v.minor,
-            patch: v.patch,
-            isA10: DeviceCPU.isA10
-        ) {
-            return .kernel
-        }
         if ExploitSupportPolicy.supportsWorseQuery(major: v.major, minor: v.minor, patch: v.patch, build: AppInfo.cachedOSBuild) {
             return .worseQuery
         }
@@ -63,7 +52,7 @@ enum SandboxAccess {
     /// visibility rules.
     static var systemAreasReachable: Bool {
         switch backend {
-        case .kernel, .badQuery:
+        case .badQuery:
             return true
         case .worseQuery:
             return AppInfo.versionTuple.major >= 27
@@ -79,14 +68,9 @@ enum SandboxAccess {
     /// True when the current backend can reach Shared/SystemGroup containers
     /// (MobileGestalt cache, ConfigurationProfiles → Supervised Mode, …).
     /// Only worse_query grants those on iOS 26.7+; the bad_query backend
-    /// (iOS 26.0–26.6.1) covers app/daemon/group containers only, and the
-    /// kernel backend reaches whatever the kernel permits but historically
-    /// the 3105 lineage used it without SystemGroup writes.
+    /// (iOS 26.0–26.6.1) covers app/daemon/group containers only.
     static var systemGroupWritable: Bool {
-        // kernel (iOS 17/18) escapes the sandbox entirely and reaches system
-        // groups; worse_query grants them on 26.7+/27. Only bad_query
-        // (26.0-26.6.1) cannot.
-        backend == .worseQuery || backend == .kernel
+        backend == .worseQuery
     }
 
     /// True when worse_query's App-Group technique is REQUIRED but the
@@ -119,8 +103,6 @@ enum SandboxAccess {
     /// bad_query.
     static func probe() -> Bool {
         switch backend {
-        case .kernel:
-            return KernelExploit.hasKernelSandboxAccess()
         case .badQuery:
             let handle = grant(path: ContainerStore.appDataRoot)
             if handle >= 0 {
@@ -217,7 +199,22 @@ enum SandboxAccess {
     private static let fallbackLock = NSLock()
     private static var hotd0gFallbackActive = false
     private static var fallbackReason = "none"
-    private static var trackedHotd0gHandles = Set<Int64>()
+    private enum HandleProvenance {
+        case badQuery, worseQuery, hotd0g
+    }
+
+    private struct TrackedHandle {
+        let provenance: HandleProvenance
+        var count: Int
+    }
+
+    /// Every handle handed out by `grant`, reference-counted by numeric
+    /// value. Cached backends return the same handle to many callers, so
+    /// the underlying release runs only when the count reaches zero, and
+    /// always through the provenance that issued it. A second release of
+    /// the same grant (count already zero / unknown handle) is a no-op
+    /// instead of being misrouted to another backend's release.
+    private static var trackedHandles: [Int64: TrackedHandle] = [:]
 
     private static func setHotd0gFallback(active: Bool, reason: String) {
         fallbackLock.lock()
@@ -232,17 +229,28 @@ enum SandboxAccess {
         return hotd0gFallbackActive
     }
 
-    private static func noteHotd0gHandle(_ handle: Int64, reason: String) {
+    private static func noteHandle(
+        _ handle: Int64,
+        provenance: HandleProvenance,
+        reason: String? = nil
+    ) {
+        guard handle >= 0 else { return }
         fallbackLock.lock()
-        trackedHotd0gHandles.insert(handle)
-        fallbackReason = reason
+        if var existing = trackedHandles[handle] {
+            existing.count += 1
+            trackedHandles[handle] = existing
+        } else {
+            trackedHandles[handle] = TrackedHandle(provenance: provenance, count: 1)
+        }
+        if let reason { fallbackReason = reason }
         fallbackLock.unlock()
     }
 
     static var fallbackDiagnosticSummary: String {
         fallbackLock.lock()
         defer { fallbackLock.unlock() }
-        return "active=\(hotd0gFallbackActive ? "yes" : "no"), hotd0gHandles=\(trackedHotd0gHandles.count), reason=\(fallbackReason)"
+        let hotd0gCount = trackedHandles.values.filter { $0.provenance == .hotd0g }.count
+        return "active=\(hotd0gFallbackActive ? "yes" : "no"), hotd0gHandles=\(hotd0gCount), reason=\(fallbackReason)"
     }
 
     /// Raw worse_query grant with:
@@ -299,13 +307,51 @@ enum SandboxAccess {
         return ok
     }
 
+    /// Grant path whitelist, checked on the canonicalized path for every
+    /// backend. Roots are the ones existing callers actually grant:
+    /// the mobile tree, SystemGroup containers (MobileGestalt, supervised
+    /// mode, diagnostics), bundle/system containers and the LaunchServices
+    /// cache (container discovery), MobileAsset (AI diagnostics) and
+    /// /Applications + /System/Applications (bundle metadata). The last
+    /// five are read-only: a writable grant there is refused outright.
+    private static let writableGrantRoots = [
+        "/private/var/mobile",
+        "/private/var/containers/Shared/SystemGroup",
+        "/private/var/containers/Data/System",
+    ]
+    private static let readOnlyGrantRoots = [
+        "/private/var/containers/Bundle/Application",
+        "/private/var/db/lsd",
+        "/private/var/MobileAsset/AssetsV2",
+        "/Applications",
+        "/System/Applications",
+    ]
+
+    static func isGrantPathAllowed(_ path: String, writable: Bool) -> Bool {
+        // Relative paths must not canonicalize into an allowed root while
+        // the backend resolves them against a different base directory.
+        guard path.hasPrefix("/") else { return false }
+        let canon = Hotd0gAccess.canonicalPrivatePath(path)
+        guard !canon.isEmpty, canon != "/" else { return false }
+        if writableGrantRoots.contains(where: { Hotd0gPathPolicy.isUnderRoot(canon, root: $0) }) {
+            return true
+        }
+        if writable { return false }
+        return readOnlyGrantRoots.contains {
+            Hotd0gPathPolicy.isUnderRoot(canon, root: $0)
+        }
+    }
+
     static func grant(path: String, writable: Bool = false) -> Int64 {
         let clean = path.hasSuffix("/") && path.count > 1 ? String(path.dropLast()) : path
+        guard isGrantPathAllowed(clean, writable: writable) else {
+            log("sandbox: grant refused outside whitelist path=\(clean) writable=\(writable)")
+            SandboxDiagnostics.record(code: -3, path: clean, backend: backend.displayName)
+            return -3
+        }
         var handle: Int64
         let recordBackend = backend.displayName
         switch backend {
-        case .kernel:
-            handle = -1
         case .badQuery:
             var pathC = clean.utf8CString.map { Int8($0) }
             handle = bad_query(&pathC, true, nil, false)
@@ -316,7 +362,7 @@ enum SandboxAccess {
             if isHotd0gFallbackActive(), Hotd0gAccess.isSupportedGrantPath(canon) {
                 let hd = Hotd0gAccess.grant(path: canon, writable: writable)
                 if hd >= 0 {
-                    noteHotd0gHandle(hd, reason: "fallback active; hotd0g grant ok")
+                    noteHandle(hd, provenance: .hotd0g, reason: "fallback active; hotd0g grant ok")
                     SandboxDiagnostics.record(code: hd, path: clean, backend: "hotd0g(fallback)")
                     return hd
                 }
@@ -341,8 +387,8 @@ enum SandboxAccess {
                    Hotd0gAccess.connect() {
                     let hd = Hotd0gAccess.grant(path: canon, writable: writable)
                     if hd >= 0 {
-                        noteHotd0gHandle(
-                            hd,
+                        noteHandle(
+                            hd, provenance: .hotd0g,
                             reason: "worse_query returned \(handle); hotd0g verified grant for \(canon.prefix(80))"
                         )
                         SandboxDiagnostics.record(code: hd, path: clean, backend: "hotd0g(fallback)")
@@ -355,9 +401,21 @@ enum SandboxAccess {
             }
         case .hotd0g:
             handle = Hotd0gAccess.grant(path: clean, writable: writable)
-            if handle >= 0 { noteHotd0gHandle(handle, reason: "hotd0g primary grant") }
+            if handle >= 0 {
+                noteHandle(handle, provenance: .hotd0g, reason: "hotd0g primary grant")
+            }
         case .unsupported:
             handle = -1
+        }
+        if handle >= 0 {
+            switch backend {
+            case .badQuery:
+                noteHandle(handle, provenance: .badQuery)
+            case .worseQuery:
+                noteHandle(handle, provenance: .worseQuery)
+            case .hotd0g, .unsupported:
+                break // hotd0g noted at its grant sites above
+            }
         }
         // Diagnostics-only side effect (spec 02-00-ios27-grant-hardening):
         // the ~20 call sites keep treating the return value as opaque, so
@@ -386,6 +444,9 @@ enum SandboxAccess {
     static func invalidateWorseQueryCache() {
         guard backend == .worseQuery else { return }
         worse_query_forget_all()
+        // Keep the CarrierFX adapter cache in sync: its cached paths point
+        // at tokens this call just dropped.
+        wq_invalidate_grant_cache()
         probeCacheLock.lock()
         probeCache = nil
         probeCacheLock.unlock()
@@ -394,9 +455,6 @@ enum SandboxAccess {
 
     /// Grant → body → on EPERM/EACCES drop the token cache, re-grant and
     /// retry the body exactly once (spec D-05). Backend split:
-    /// - kernel (iOS 17/18): grants do not exist here (-1 = "not needed"),
-    ///   the body runs bare, exactly like the pre-hardening call sites that
-    ///   ignored the handle.
     /// - badQuery (26.0–26.6.1): legacy grant-then-run semantics, no retry
     ///   (that backend has its own, already-verified behavior).
     /// - worseQuery (26.7+/27): the full retry chain via GrantRetry.withRetry.
@@ -411,8 +469,6 @@ enum SandboxAccess {
         body: () throws -> T
     ) throws -> T {
         switch backend {
-        case .kernel:
-            return try body()
         case .badQuery:
             let handle = grant(path: directory, writable: writable)
             guard handle >= 0 else {
@@ -422,6 +478,7 @@ enum SandboxAccess {
                     backend: SandboxBackend.badQuery.displayName
                 )
             }
+            defer { release(handle) }
             return try body()
         case .worseQuery:
 #if os(iOS)
@@ -430,6 +487,7 @@ enum SandboxAccess {
                 backend: backend.displayName,
                 grant: { grant(path: $0, writable: writable) },
                 invalidate: { invalidateWorseQueryCache() },
+                release: { release($0) },
                 body: body
             )
 #else
@@ -447,6 +505,7 @@ enum SandboxAccess {
                     backend: SandboxBackend.hotd0g.displayName
                 )
             }
+            defer { release(handle) }
             return try body()
         case .unsupported:
             throw GrantFailure.denied(
@@ -459,26 +518,31 @@ enum SandboxAccess {
 
     static func release(_ handle: Int64) {
         guard handle >= 0 else { return }
-        // Release by token provenance, not current backend: a handle obtained
-        // via hotd0g fallback must never be passed to worse_query_release.
         fallbackLock.lock()
-        let isHotd0g = trackedHotd0gHandles.remove(handle) != nil
-        fallbackLock.unlock()
-        if isHotd0g {
-            Hotd0gAccess.release(handle)
+        guard var tracked = trackedHandles[handle] else {
+            fallbackLock.unlock()
+            // Unknown or already-released handle: never guess a backend.
+            // Misrouting it (the old hotd0g-set behaviour) could release a
+            // live token belonging to another route.
+            log("sandbox: release of untracked handle \(handle) ignored")
             return
         }
-        switch backend {
-        case .kernel:
-            break
+        tracked.count -= 1
+        if tracked.count > 0 {
+            trackedHandles[handle] = tracked
+            fallbackLock.unlock()
+            return
+        }
+        trackedHandles.removeValue(forKey: handle)
+        let provenance = tracked.provenance
+        fallbackLock.unlock()
+        switch provenance {
         case .badQuery:
             bad_query_release(handle)
         case .worseQuery:
             worse_query_release(handle)
         case .hotd0g:
             Hotd0gAccess.release(handle)
-        case .unsupported:
-            break
         }
     }
 }

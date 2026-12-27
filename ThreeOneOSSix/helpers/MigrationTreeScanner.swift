@@ -220,8 +220,13 @@ enum MigrationTreeScanner {
                 ? canonicalRoot
                 : (canonicalRoot as NSString).appendingPathComponent(sourceRel)
             guard let rootStat = lstatPoint(root) else {
-                if errno == ENOENT { continue }
-                continue // vanished between selection and prepare
+                // Fail closed: a vanished/unreadable source root must abort
+                // prepare. Silently skipping it would leave the mapping with
+                // no source records, and replace-mode sweep would then delete
+                // the entire target tree with no backup.
+                throw ScanError.scanFailed(
+                    "source mapping root unavailable: \(sourceRel.isEmpty ? root : sourceRel) errno \(errno)"
+                )
             }
             if (rootStat.st_mode & S_IFMT) == S_IFLNK {
                 throw ScanError.symlinkRejected(sourceRel)

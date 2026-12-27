@@ -15,7 +15,21 @@ struct BackupTabView: View {
     @State private var storageUsage: Int64 = 0
     @State private var isBusy = false
     @State private var activeAlert: BackupTabAlert?
+    @State private var confirmationAction: PendingAction?
+    @State private var showConfirmation = false
     @State private var hasLoaded = false
+
+    private enum PendingAction: Identifiable {
+        case restore(FullBackupService.ArchivedBackup)
+        case delete(FullBackupService.ArchivedBackup)
+
+        var id: String {
+            switch self {
+            case .restore(let backup): return "restore-\(backup.fileURL.path)"
+            case .delete(let backup): return "delete-\(backup.fileURL.path)"
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -49,6 +63,38 @@ struct BackupTabView: View {
                 }
             }
             .alert(item: $activeAlert, content: alertContent)
+            .confirmationDialog(
+                confirmationTitle,
+                isPresented: $showConfirmation,
+                titleVisibility: .visible,
+                presenting: confirmationAction
+            ) { action in
+                switch action {
+                case .restore(let backup):
+                    Button(language.text("backup.restore"), role: .destructive) {
+                        restoreFull(backup)
+                    }
+                case .delete(let backup):
+                    Button(language.text("common.delete"), role: .destructive) {
+                        FullBackupService.delete(backup)
+                        reload()
+                    }
+                }
+                Button(language.text("common.cancel"), role: .cancel) {}
+            } message: { action in
+                switch action {
+                case .restore(let backup):
+                    Text(language.text(
+                        "fullbackup.restore_confirm_message",
+                        backup.createdAt.formatted(date: .abbreviated, time: .shortened)
+                    ))
+                case .delete(let backup):
+                    Text(language.text(
+                        "backup.delete_message",
+                        backup.createdAt.formatted(date: .abbreviated, time: .shortened)
+                    ))
+                }
+            }
             .onAppear {
                 guard !hasLoaded else { return }
                 hasLoaded = true
@@ -135,7 +181,8 @@ struct BackupTabView: View {
                     }
                     Spacer()
                     Button {
-                        restoreFull(backup)
+                        confirmationAction = .restore(backup)
+                        showConfirmation = true
                     } label: {
                         Image(systemName: "arrow.uturn.backward.circle")
                     }
@@ -145,11 +192,12 @@ struct BackupTabView: View {
                 }
                 .contextMenu {
                     Button(role: .destructive) {
-                        FullBackupService.delete(backup)
-                        reload()
+                        confirmationAction = .delete(backup)
+                        showConfirmation = true
                     } label: {
                         Label(language.text("common.delete"), systemImage: "trash")
                     }
+                    .disabled(isBusy)
                 }
             }
             Button {
@@ -229,6 +277,14 @@ struct BackupTabView: View {
             }
         } header: {
             Label(language.text("backup.tab.activity_header"), systemImage: "clock.arrow.circlepath")
+        }
+    }
+
+    private var confirmationTitle: String {
+        switch confirmationAction {
+        case .restore: return language.text("backup.restore_title")
+        case .delete: return language.text("backup.delete_title")
+        case .none: return language.text("fullbackup.header")
         }
     }
 

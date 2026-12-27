@@ -152,6 +152,25 @@ struct AdCacheBlockerView: View {
             switch alert {
             case .batch(let action):
                 return batchAlert(for: action)
+            case .lockItem(let entry, let item):
+                return Alert(
+                    title: Text(language.text("adlock.lock")),
+                    message: Text(language.text("adlock.lock_confirm_message", Int64(1))),
+                    primaryButton: .destructive(Text(language.text("adlock.lock"))) {
+                        performToggleLock(item, in: entry)
+                    },
+                    secondaryButton: .cancel(Text(language.text("common.cancel")))
+                )
+            case .lockGroup(let entry):
+                let count = entry.items.filter { !$0.isWhitelisted && $0.needsActionToLock }.count
+                return Alert(
+                    title: Text(language.text("adlock.app.lock_group")),
+                    message: Text(language.text("adlock.lock_confirm_message", Int64(count))),
+                    primaryButton: .destructive(Text(language.text("adlock.lock"))) {
+                        performToggleAllForApp(entry, lock: true)
+                    },
+                    secondaryButton: .cancel(Text(language.text("common.cancel")))
+                )
             case .notice(let notice):
                 return Alert(
                     title: Text(notice.title),
@@ -734,6 +753,17 @@ struct AdCacheBlockerView: View {
 
     private func toggleLock(_ item: AdLockItem, in entry: AdLockAppEntry) {
         guard !isOperating else { return }
+        // Locking purges the target contents irreversibly; unlock/restore
+        // direction stays direct. Route through the single alert binding.
+        if item.needsActionToLock {
+            activeAlert = .lockItem(entry, item)
+            return
+        }
+        performToggleLock(item, in: entry)
+    }
+
+    private func performToggleLock(_ item: AdLockItem, in entry: AdLockAppEntry) {
+        guard !isOperating else { return }
         busyItemID = item.id
         let targets = [item]
         DispatchQueue.global(qos: .userInitiated).async {
@@ -752,6 +782,16 @@ struct AdCacheBlockerView: View {
     }
 
     private func toggleAllForApp(_ entry: AdLockAppEntry, lock: Bool) {
+        if lock {
+            let targets = entry.items.filter { !$0.isWhitelisted && $0.needsActionToLock }
+            guard !targets.isEmpty, !isOperating else { return }
+            activeAlert = .lockGroup(entry)
+            return
+        }
+        performToggleAllForApp(entry, lock: lock)
+    }
+
+    private func performToggleAllForApp(_ entry: AdLockAppEntry, lock: Bool) {
         let targets = lock
             ? entry.items.filter { !$0.isWhitelisted && $0.needsActionToLock }
             : entry.items.filter { $0.isLockedReadOnly || $0.hasSentinel }
@@ -1241,12 +1281,18 @@ enum AdLockBatchAction: String, Identifiable {
 
 enum AdLockAlert: Identifiable {
     case batch(AdLockBatchAction)
+    case lockItem(AdLockAppEntry, AdLockItem)
+    case lockGroup(AdLockAppEntry)
     case notice(AdLockNotice)
 
     var id: String {
         switch self {
         case .batch(let action):
             return "batch:" + action.id
+        case .lockItem(let entry, let item):
+            return "lockItem:\(entry.id):\(item.id)"
+        case .lockGroup(let entry):
+            return "lockGroup:\(entry.id)"
         case .notice(let notice):
             return "notice:" + notice.id.uuidString
         }

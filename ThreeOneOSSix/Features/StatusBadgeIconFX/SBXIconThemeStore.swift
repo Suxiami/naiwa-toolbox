@@ -199,6 +199,29 @@ final class SBXIconThemeStore {
 
     @discardableResult
     func apply(bundleID: String, iconPNG: Data, title: String, hideOriginal: Bool) throws -> SBXThemedIconRecord {
+        try FXLayoutCore.withIconStateLock {
+            try applyLocked(bundleID: bundleID, iconPNG: iconPNG, title: title, hideOriginal: hideOriginal)
+        }
+    }
+
+    /// True when the stored whole-file layout backup predates the
+    /// home-layout module's latest IconState write; restoring it (last icon
+    /// or restore-all) would erase that module's layout changes.
+    func layoutBackupMayEraseHomeLayoutChanges() -> Bool {
+        let index = loadIndex()
+        let backupDates = index.globalLayoutBackupIDs.values.compactMap { idString -> Date? in
+            guard let uuid = UUID(uuidString: idString) else { return nil }
+            return BackupCenter.shared.records(feature: .file)
+                .first(where: { $0.id == uuid })?.createdAt
+        }
+        guard let earliest = backupDates.min() else { return false }
+        return FXLayoutCore.snapshotPredatesOtherWrite(
+            snapshotDate: earliest,
+            restoringWriter: "sbx"
+        )
+    }
+
+    private func applyLocked(bundleID: String, iconPNG: Data, title: String, hideOriginal: Bool) throws -> SBXThemedIconRecord {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard SBXWebClipCore.validBundleID(bundleID), !cleanTitle.isEmpty,
               cleanTitle.count <= 64, !cleanTitle.contains("\0"), !iconPNG.isEmpty else {
@@ -308,6 +331,7 @@ final class SBXIconThemeStore {
                     }
                     index.globalLayoutBackupIDs = updatedGlobalBackupIDs
                     try saveIndex(index)
+                    FXLayoutCore.recordIconStateWrite(writer: "sbx")
                     return record
                 } catch {
                     // Roll back every file write performed in this apply while grants are active.
@@ -349,6 +373,10 @@ final class SBXIconThemeStore {
     }
 
     func restore(recordID: UUID) throws {
+        try FXLayoutCore.withIconStateLock { try restoreLocked(recordID: recordID) }
+    }
+
+    private func restoreLocked(recordID: UUID) throws {
         var index = loadIndex()
         guard let record = index.records.first(where: { $0.id == recordID }) else {
             throw SBXIconThemeStoreError.recordNotFound
@@ -388,10 +416,15 @@ final class SBXIconThemeStore {
         index.records.removeAll { $0.id == recordID }
         if index.records.isEmpty { index.globalLayoutBackupIDs = [:] }
         try saveIndex(index)
+        FXLayoutCore.recordIconStateWrite(writer: "sbx")
         try? fm.removeItem(at: thumbnailsURL.appendingPathComponent(record.webclipID + ".png"))
     }
 
     func restoreAll() throws {
+        try FXLayoutCore.withIconStateLock { try restoreAllLocked() }
+    }
+
+    private func restoreAllLocked() throws {
         let index = loadIndex()
         guard !index.records.isEmpty else { return }
         var remainingRecords = index.records
@@ -436,5 +469,6 @@ final class SBXIconThemeStore {
             }
         }
         try saveIndex(newIndex)
+        FXLayoutCore.recordIconStateWrite(writer: "sbx")
     }
 }

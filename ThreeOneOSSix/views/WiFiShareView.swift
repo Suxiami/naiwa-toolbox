@@ -8,6 +8,7 @@ import SwiftUI
 struct WiFiShareView: View {
     @Environment(\.appLanguage) private var language
     @StateObject private var server = WiFiShareServer()
+    @State private var showEnableConfirmation = false
 
     var body: some View {
         List {
@@ -19,6 +20,16 @@ struct WiFiShareView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(language.text("wifishare.title"))
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            language.text("wifishare.enable_confirm_title"),
+            isPresented: $showEnableConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(language.text("wifishare.enable")) { server.start() }
+            Button(language.text("common.cancel"), role: .cancel) {}
+        } message: {
+            Text(language.text("wifishare.enable_confirm_message"))
+        }
         .onDisappear {
             // Leaving the screen stops the server: a listener the user can no
             // longer see is a listener they cannot reason about.
@@ -31,7 +42,11 @@ struct WiFiShareView: View {
             Toggle(language.text("wifishare.enable"), isOn: Binding(
                 get: { server.isRunning },
                 set: { enabled in
-                    if enabled { server.start() } else { server.stop() }
+                    if enabled {
+                        showEnableConfirmation = true
+                    } else {
+                        server.stop()
+                    }
                 }
             ))
             switch server.state {

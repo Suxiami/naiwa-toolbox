@@ -97,7 +97,6 @@ swiftc -O \
   "$ROOT/ThreeOneOSSix/helpers/AdLockSentinel.swift" \
   "$ROOT/ThreeOneOSSix/helpers/BatteryNativeInfoPolicy.swift" \
   "$ROOT/ThreeOneOSSix/helpers/DeviceCPU.swift" \
-  "$ROOT/ThreeOneOSSix/helpers/JailbreakDetector.swift" \
   "$ROOT/ThreeOneOSSix/helpers/RegionKeyPolicy.swift" \
   "$ROOT/ThreeOneOSSix/helpers/RegionTargets.swift" \
   "$ROOT/ThreeOneOSSix/helpers/GestaltBootSafetyPolicy.swift" \

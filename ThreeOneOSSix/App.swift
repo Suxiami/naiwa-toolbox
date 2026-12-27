@@ -9,11 +9,19 @@ struct ThreeOneOSSixApp: App {
     @StateObject private var patchStore = PatchProjectStore()
     @StateObject private var repositoryStore = PackageRepositoryStore()
     @StateObject private var migrationTaskCenter = MigrationTaskCenter()
+    @StateObject private var respringRequestCenter = SBXRespringRequestCenter.shared
     @AppStorage(AppLanguage.storageKey) private var languageCode = AppLanguage.english.rawValue
     @State private var showOnboarding = OnboardingStore.shouldShow()
     @State private var showAttribution = false
     @State private var updateOffer: AppUpdateChecker.Offer?
+    @State private var deferredUpdateOffer: AppUpdateChecker.Offer?
     @State private var configImportError: String?
+    @State private var pendingJournalCount = 0
+    @State private var showJournalConfirmation = false
+    @State private var journalNotice: String?
+    @State private var pendingConfigImports: [URL] = []
+    @State private var promptedConfigPaths: Set<String> = []
+    @State private var didCheckJournals = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -32,24 +40,46 @@ struct ThreeOneOSSixApp: App {
         // Register MG compatibility hooks synchronously before replaying any
         // interrupted write journals so .gestalt journals are verified.
         MobileGestaltService.registerSafetyIntegrations()
-        DispatchQueue.global(qos: .utility).async {
-            BackupCenter.shared.recoverPendingJournals()
-        }
+        // Interrupted-write journals are NOT replayed silently at launch:
+        // onAppear prompts first (see checkPendingJournals).
     }
 
     private var language: AppLanguage {
         AppLanguage(rawValue: languageCode) ?? .english
     }
 
-    private func importConfigPackage(at url: URL) {
+    @discardableResult
+    private func importConfigPackage(at url: URL) -> Bool {
         do {
             _ = try MigrationConfigBackupService.importPackage(at: url)
             migrationTaskCenter.refreshStoredSets()
-            configImportError = nil
             log("migration: config package imported — \(url.lastPathComponent)")
+            return true
         } catch {
             log("migration: config package import failed — \(error)")
             configImportError = language.errorText(error)
+            return false
+        }
+    }
+
+    /// External .3106cfg packages (open-in / shared inbox) are queued and
+    /// only imported after the user confirms the source file name. The
+    /// source file is deleted only after a confirmed, successful import;
+    /// cancelling keeps it (and it will be offered again next launch).
+    private func queueConfigImport(at url: URL) {
+        guard !pendingConfigImports.contains(url) else { return }
+        pendingConfigImports.append(url)
+    }
+
+    private func checkPendingJournals() {
+        guard !didCheckJournals else { return }
+        didCheckJournals = true
+        DispatchQueue.global(qos: .utility).async {
+            let count = BackupCenter.shared.pendingJournals().count
+            DispatchQueue.main.async {
+                pendingJournalCount = count
+                if count > 0 { showJournalConfirmation = true }
+            }
         }
     }
 
@@ -68,15 +98,41 @@ struct ThreeOneOSSixApp: App {
         )) ?? []
         for url in urls where url.pathExtension.lowercased()
             == MigrationConfigBackupService.packageExtension {
-            importConfigPackage(at: url)
-            try? FileManager.default.removeItem(at: url)
+            // Queue for confirmation; never auto-import or delete the source.
+            if !promptedConfigPaths.contains(url.path) {
+                promptedConfigPaths.insert(url.path)
+                queueConfigImport(at: url)
+            }
         }
+    }
+
+    /// Root presentations are sequenced: journal/config confirmations and
+    /// their result alerts go first, an update offer waits behind them
+    /// instead of competing for the same presentation slot.
+    private var rootPresentationBusy: Bool {
+        showOnboarding || showJournalConfirmation
+            || !pendingConfigImports.isEmpty
+            || journalNotice != nil || configImportError != nil
+    }
+
+    private func presentUpdateOffer(_ offer: AppUpdateChecker.Offer) {
+        if rootPresentationBusy {
+            deferredUpdateOffer = offer
+        } else {
+            updateOffer = offer
+        }
+    }
+
+    private func promoteDeferredUpdateOffer() {
+        guard let offer = deferredUpdateOffer, !rootPresentationBusy else { return }
+        deferredUpdateOffer = nil
+        updateOffer = offer
     }
 
     private func checkForUpdate() {
         Task {
             guard let offer = await AppUpdateChecker.check() else { return }
-            await MainActor.run { updateOffer = offer }
+            await MainActor.run { presentUpdateOffer(offer) }
         }
     }
 
@@ -85,7 +141,7 @@ struct ThreeOneOSSixApp: App {
     private func checkForUpdateThrottled() {
         Task {
             guard let offer = await AppUpdateChecker.throttledForegroundCheck() else { return }
-            await MainActor.run { updateOffer = offer }
+            await MainActor.run { presentUpdateOffer(offer) }
         }
     }
 
@@ -123,6 +179,28 @@ struct ThreeOneOSSixApp: App {
                     .zIndex(1)
                 }
             }
+            // Shortcut-triggered respring: presented from the root so the
+            // intent works from any tab. Waits behind onboarding and the
+            // sequenced root alerts instead of competing for presentation;
+            // the request stays pending until they clear. Same invisible-
+            // cover safety fallback as RespringButton (tap or 8 seconds).
+            .fullScreenCover(isPresented: Binding(
+                get: { respringRequestCenter.isRespringRequested && !rootPresentationBusy },
+                set: { if !$0 { respringRequestCenter.isRespringRequested = false } }
+            )) {
+                RespringHTMLView()
+                    .ignoresSafeArea()
+                    .opacity(0.02)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        respringRequestCenter.isRespringRequested = false
+                    }
+                    .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+                            respringRequestCenter.isRespringRequested = false
+                        }
+                    }
+            }
             .displayIdentityAttribution(isPresented: $showAttribution, enabled: !showOnboarding)
             .sheet(isPresented: $showAttribution) {
                 DisplayAttributionSheet()
@@ -147,12 +225,106 @@ struct ThreeOneOSSixApp: App {
                     primaryButton: .default(Text(language.text("update.agree"))) {
                         // Straight to the IPA when the manifest pins one;
                         // the release page is the fallback.
-                        UIApplication.shared.open(offer.downloadURL ?? offer.url)
+                        let target = (offer.downloadURL ?? offer.url)
+                        UIApplication.shared.open(
+                            AppUpdateChecker.validatedOfferURL(target)
+                                ?? AppUpdateChecker.fallbackURL
+                        )
                     },
                     secondaryButton: .cancel(Text(language.text("common.cancel"))) {}
                 )
             }
+            .confirmationDialog(
+                language.text("backup.pending_title"),
+                isPresented: .init(
+                    get: {
+                        showJournalConfirmation && !showOnboarding
+                            && updateOffer == nil && configImportError == nil
+                            && journalNotice == nil
+                    },
+                    set: { if !$0 { showJournalConfirmation = false } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(language.text("backup.recover_pending")) {
+                    DispatchQueue.global(qos: .utility).async {
+                        let restored = BackupCenter.shared.recoverPendingJournals()
+                        let remaining = BackupCenter.shared.pendingJournals().count
+                        DispatchQueue.main.async {
+                            var notice = language.text("backup.recovered", Int64(restored))
+                            if remaining > 0 {
+                                notice += "\n" + language.text(
+                                    "backup.pending_message", Int64(remaining)
+                                )
+                            }
+                            journalNotice = notice
+                            pendingJournalCount = remaining
+                        }
+                    }
+                }
+                Button(language.text("common.cancel"), role: .cancel) {}
+            } message: {
+                Text(language.text("journal.confirm_message", Int64(pendingJournalCount)))
+            }
+            .confirmationDialog(
+                language.text("config.import_confirm_title"),
+                isPresented: .init(
+                    get: {
+                        !pendingConfigImports.isEmpty && !showJournalConfirmation
+                            && !showOnboarding && updateOffer == nil
+                            && configImportError == nil && journalNotice == nil
+                    },
+                    set: { if !$0 { pendingConfigImports.removeAll() } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(language.text("config.import_confirm_action")) {
+                    let queue = pendingConfigImports
+                    pendingConfigImports.removeAll()
+                    var failures: [String] = []
+                    for url in queue {
+                        if importConfigPackage(at: url) {
+                            // Delete the inbox source only after confirmed import.
+                            if url.path.contains("SharedConfigInbox") {
+                                try? FileManager.default.removeItem(at: url)
+                            }
+                        } else {
+                            failures.append(url.lastPathComponent)
+                        }
+                    }
+                    if !failures.isEmpty {
+                        let detail = configImportError ?? ""
+                        configImportError = failures.joined(separator: ", ")
+                            + (detail.isEmpty ? "" : "\n" + detail)
+                    }
+                }
+                Button(language.text("common.cancel"), role: .cancel) {
+                    pendingConfigImports.removeAll()
+                }
+            } message: {
+                Text(language.text(
+                    "config.import_confirm_message",
+                    pendingConfigImports.map(\.lastPathComponent).joined(separator: ", ")
+                ))
+            }
+            .alert(
+                language.text("backup.recovered_title"),
+                isPresented: .init(
+                    get: { journalNotice != nil },
+                    set: { if !$0 { journalNotice = nil } }
+                )
+            ) {
+                Button(language.text("common.ok"), role: .cancel) { journalNotice = nil }
+            } message: {
+                Text(journalNotice ?? "")
+            }
+            .onChange(of: showJournalConfirmation) { _ in promoteDeferredUpdateOffer() }
+            .onChange(of: pendingConfigImports) { _ in promoteDeferredUpdateOffer() }
+            .onChange(of: journalNotice) { _ in promoteDeferredUpdateOffer() }
+            .onChange(of: configImportError) { _ in promoteDeferredUpdateOffer() }
+            .onChange(of: showOnboarding) { _ in promoteDeferredUpdateOffer() }
             .onAppear {
+                checkPendingJournals()
                 if !showOnboarding {
                     appState.detectSupport()
                     checkForUpdate()
@@ -174,7 +346,7 @@ struct ThreeOneOSSixApp: App {
                 // importer; everything else stays on the patch-package path.
                 if url.isFileURL,
                    url.pathExtension.lowercased() == MigrationConfigBackupService.packageExtension {
-                    importConfigPackage(at: url)
+                    queueConfigImport(at: url)
                     return
                 }
                 patchDraftCoordinator.presentImport(url)
@@ -194,38 +366,7 @@ class AppState: ObservableObject {
         AppLanguage(rawValue: UserDefaults.standard.string(forKey: AppLanguage.storageKey) ?? "")
             ?? .english
     }
-    @Published var kernelExploitRunning = false
-
-    var kernelExploitApplicable: Bool {
-        KernelExploit.isApplicable(
-            major: AppInfo.versionTuple.major,
-            minor: AppInfo.versionTuple.minor,
-            patch: AppInfo.versionTuple.patch,
-            build: AppInfo.osBuild,
-            isA10: DeviceCPU.isA10
-        )
-    }
-
     var isSupported: Bool { unsupportedMessage == nil }
-
-    /// True when kernel-chain unlock must not be offered or repeated: either a
-    /// previous dirty run requires a device reboot, or this exact build/SoC is
-    /// not in the verified kernel-offset allowlist.
-    var kernelChainRetryBlocked: Bool {
-        if KernelExploit.requiresRebootBeforeRetry { return true }
-        let v = AppInfo.versionTuple
-        return !ExploitSupportPolicy.isKernelBuildAllowed(
-            build: AppInfo.osBuild, major: v.major, minor: v.minor, patch: v.patch
-        ) || !ExploitSupportPolicy.supportsKernelExploit(
-            major: v.major, minor: v.minor, patch: v.patch, isA10: DeviceCPU.isA10
-        )
-    }
-
-    func cancelKernelExploit() {
-        guard kernelExploitRunning else { return }
-        log("kexploit: user requested cancel — signaling cancellation")
-        KernelExploit.cancelCurrentRun()
-    }
 
     func detectSupport() {
         let v = AppInfo.versionTuple
@@ -233,8 +374,7 @@ class AppState: ObservableObject {
             major: v.major,
             minor: v.minor,
             patch: v.patch,
-            build: AppInfo.osBuild,
-            isA10: DeviceCPU.isA10
+            build: AppInfo.osBuild
         )
 #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--simulate-access") {
@@ -251,8 +391,7 @@ class AppState: ObservableObject {
                 minor: v.minor,
                 patch: v.patch,
                 build: AppInfo.osBuild,
-                osVersion: "iOS \(AppInfo.osVersion) (\(AppInfo.osBuild))",
-                isA10: DeviceCPU.isA10
+                osVersion: "iOS \(AppInfo.osVersion) (\(AppInfo.osBuild))"
             ) {
                 unsupportedMessage = language.text(reason.key, reason.arguments)
             }
@@ -262,103 +401,34 @@ class AppState: ObservableObject {
             return
         }
 
-        let applicable = KernelExploit.isApplicable(
-            major: v.major,
-            minor: v.minor,
-            patch: v.patch,
-            build: AppInfo.osBuild,
-            isA10: DeviceCPU.isA10
-        )
-        guard applicable else { return }
-
-        refreshKernelExploitStatus()
-        autoRunKernelExploitIfNeeded()
+        refreshAccessStatus()
     }
 
-    /// 3.2.6 ran the chain at launch; 3.2.7 moved it behind a banner whose
-    /// NavigationLink could not navigate, so many users never ran it at all
-    /// (the 3.2.8-34 beta log contains no `app: running …` line). Auto-run is
-    /// back for the kernel backend only: once per launch, never after a
-    /// settled failure (a tap on the banner still retries).
-    private var autoRunAttempted = false
+    private var accessProbeInFlight = false
 
-    private func autoRunKernelExploitIfNeeded() {
-        guard SandboxAccess.backend == .kernel,
-              !autoRunAttempted,
-              !kernelExploitRunning,
-              !KernelExploit.requiresRebootBeforeRetry,
-              !exploitStatus.isSuccess,
-              !exploitStatus.isFailed else { return }
-        autoRunAttempted = true
-        log("app: starting kernel exploit automatically")
-        runKernelExploitIfNeeded()
-    }
-
-    /// True when the app should offer the Unlock screen: a kernel backend that
-    /// has not succeeded yet. Deliberately excludes a settled failure — retrying
-    /// automatically after a failure would recreate the silent loop this change
-    /// removed. The user re-opens Unlock explicitly to try again.
-    var needsUnlock: Bool {
-        ExploitSupportPolicy.requiresExplicitUnlock(
-            isKernelBackend: SandboxAccess.backend == .kernel,
-            hasAccess: exploitStatus.isSuccess
-        )
-    }
-
-    private func refreshKernelExploitStatus() {
-        guard !kernelExploitRunning else { return }
-
-        // iOS < 26: kernel R/W success persists (no sandbox probe)
-        // iOS >= 26: verify full sandbox escape is still active
-        if KernelExploit.requiresSandboxEscape {
-            if KernelExploit.hasSandboxAccess() {
-                if !exploitStatus.isSuccess {
-                    exploitStatus = .success(method: SandboxAccess.backend.displayName)
-                    log("app: existing \(SandboxAccess.backend.displayName) access is still active")
-                }
-            } else if exploitStatus.isSuccess {
-                exploitStatus = .notStarted
-                log("app: sandbox access is no longer active")
-            }
-        }
-    }
-
-    func runKernelExploitIfNeeded() {
-        refreshKernelExploitStatus()
-        guard !KernelExploit.requiresRebootBeforeRetry else {
-            log("kexploit: retry refused — dirty kernel lockout active until device reboot")
-            return
-        }
-        // A tap is an explicit retry. The old `!exploitStatus.isFailed` guard
-        // silently swallowed every tap after a failure while the orange banner
-        // kept asking the user to tap — the 3.2.7 no-op on iOS 17.5.1.
-        guard ExploitRetryPolicy.canStart(
-            isRunning: kernelExploitRunning,
-            isSuccess: exploitStatus.isSuccess
-        ) else { return }
-        if exploitStatus.isFailed {
-            log("app: retrying kernel chain after a previous failure")
-        }
-        kernelExploitRunning = true
-        exploitStatus = .notStarted
-        let backend = SandboxAccess.backend
-        log("app: running \(backend.displayName) access setup on background...")
-        DispatchQueue.global(qos: .userInitiated).async {
-            let method = KernelExploit.runReportingVerdict()
+    /// iOS 26/27 access comes from sandbox grants, not a kernel chain:
+    /// verify the grant chain is still active with the cached real probe.
+    /// The probe can sleep on worse_query lock backoff and wait seconds on
+    /// hotd0g XPC routes, so it must never run on the main thread during
+    /// cold start / foregrounding; status publishes back on main when done.
+    private func refreshAccessStatus() {
+        guard !accessProbeInFlight else { return }
+        accessProbeInFlight = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let active = AccessActivation.hasSandboxAccess()
             DispatchQueue.main.async {
-                self.kernelExploitRunning = false
-                if let method = method {
-                    self.exploitStatus = .success(method: method)
-                    log("app: \(method) access active")
-                } else {
-                    self.exploitStatus = .failed(method: backend.displayName, code: -1)
-                    if backend == .worseQuery && !SandboxAccess.hasAppGroup {
-                        log("app: worse_query needs an App Group; re-sign with a tool that provides one")
-                    } else if KernelExploit.requiresRebootBeforeRetry {
-                        log("kexploit: dirty kernel lockout active — reboot device before retrying")
-                    } else {
-                        log("app: \(backend.displayName) setup failed — tap retry to run the chain again")
+                guard let self else { return }
+                self.accessProbeInFlight = false
+                if active {
+                    if !self.exploitStatus.isSuccess {
+                        self.exploitStatus = .success(
+                            method: SandboxAccess.backend.displayName
+                        )
+                        log("app: existing \(SandboxAccess.backend.displayName) access is still active")
                     }
+                } else if self.exploitStatus.isSuccess {
+                    self.exploitStatus = .notStarted
+                    log("app: sandbox access is no longer active")
                 }
             }
         }

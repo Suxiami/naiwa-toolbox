@@ -42,6 +42,27 @@ enum TempSpaceRegistry {
             .appendingPathComponent("TempLeases.plist", isDirectory: false)
     }
 
+    /// Deletion whitelist: only paths strictly inside this app's own
+    /// temporary directory may ever be registered or swept. A tampered
+    /// ledger pointing elsewhere (another app's container, Library, …)
+    /// is ignored instead of recursively deleted after sandbox escape.
+    static func isSafeScratchPath(
+        _ path: String,
+        temporaryRoots: [String] = [NSTemporaryDirectory(),
+                                    FileManager.default.temporaryDirectory.path]
+    ) -> Bool {
+        guard path.hasPrefix("/"), !path.contains("\0") else { return false }
+        let components = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard components.allSatisfy({ $0 != "." && $0 != ".." }) else { return false }
+        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+        for root in temporaryRoots {
+            let rootPath = URL(fileURLWithPath: root).standardizedFileURL.path
+            let trimmed = rootPath.hasSuffix("/") ? String(rootPath.dropLast()) : rootPath
+            if standardized.hasPrefix(trimmed + "/") { return true }
+        }
+        return false
+    }
+
     // MARK: - API
 
     /// Registers a lease for `url` and returns it. Registration is best-effort:
@@ -51,6 +72,10 @@ enum TempSpaceRegistry {
     static func register(url: URL, retention: Retention, purpose: String) -> Lease {
         let lease = Lease(id: UUID(), path: url.path, purpose: purpose,
                           createdAt: Date(), retention: retention)
+        guard isSafeScratchPath(url.path) else {
+            log("temp: refused lease outside own tmp: \(purpose)")
+            return lease
+        }
         load { leases in
             leases.append(lease)
             // Cap the ledger: drop oldest expired entries first, then oldest
@@ -67,7 +92,9 @@ enum TempSpaceRegistry {
     /// Normal-flow cleanup: removes the scratch content AND its lease. The
     /// caller keeps its own defer cleanup; release makes the sweep a no-op.
     static func release(_ lease: Lease) {
-        try? FileManager.default.removeItem(atPath: lease.path)
+        if isSafeScratchPath(lease.path) {
+            try? FileManager.default.removeItem(atPath: lease.path)
+        }
         load { leases in
             leases.removeAll { $0.id == lease.id }
         }
@@ -97,6 +124,12 @@ enum TempSpaceRegistry {
             }
         }
         for lease in expired {
+            // Ledger is untrusted input at sweep time: re-verify containment
+            // immediately before any recursive deletion.
+            guard isSafeScratchPath(lease.path) else {
+                log("temp: skipped unsafe ledger path for \(lease.purpose)")
+                continue
+            }
             try? FileManager.default.removeItem(atPath: lease.path)
             log("temp: purged expired scratch \(lease.purpose) (\(lease.retention.rawValue))")
         }

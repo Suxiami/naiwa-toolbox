@@ -19,6 +19,9 @@ enum ContainerStore {
     static func grantContainerAccess(_ containerPath: String) -> Int64 { -1 }
     static func resolveAppContainerPath(bundleID: String) -> String? { nil }
     static func resolveAppContainerPathByMetadataScan(bundleID: String) -> String? { nil }
+    // Synthetic /tmp containers stand in for real app containers.
+    static func isApplicationContainerPath(_ path: String) -> Bool { path.hasPrefix("/") }
+    static func containerMatchesBundle(path: String, bundleID: String) -> Bool { true }
 }
 
 enum SandboxAccess {
@@ -28,6 +31,7 @@ enum SandboxAccess {
 struct BackupEntry {}
 
 enum AppSaveBackupService {
+    static let protectedBundleIDs: Set<String> = ["com.apple.springboard"]
     static func backup(app: InstalledApp, includePreferences: Bool = true) throws -> BackupEntry {
         BackupEntry()
     }

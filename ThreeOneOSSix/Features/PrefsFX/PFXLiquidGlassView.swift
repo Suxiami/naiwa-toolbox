@@ -19,6 +19,7 @@ struct PFXLiquidGlassView: View {
                 "refraction": "pfx.lg.group.refraction"
             ],
             ownedKeys: PFXLiquidGlassCore.allOwnedKeys,
+            snapshotScope: "liquidGlass",
             effectNoticeKey: "pfx.lg.effect_notice",
             riskNoticeKey: "pfx.lg.risk_notice",
             restoreSuccessKey: "pfx.restore_done_respring",

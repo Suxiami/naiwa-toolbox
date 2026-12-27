@@ -426,7 +426,12 @@ struct SBXIconThemeView: View {
             Button(language.text("sbx.common.cancel"), role: .cancel) {}
             Button(language.text("sbx.icon.restoreAll"), role: .destructive) { restoreAllThemes() }
         } message: {
-            Text(language.text("sbx.icon.restoreAllMessage"))
+            Text(
+                language.text("sbx.icon.restoreAllMessage")
+                    + (SBXIconThemeStore.shared.layoutBackupMayEraseHomeLayoutChanges()
+                        ? "\n" + language.text("sbx.icon.restoreStaleWarning")
+                        : "")
+            )
         }
         .sheet(item: $editingApp) { app in
             SBXIconEditorSheet(

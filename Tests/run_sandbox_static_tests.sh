@@ -46,7 +46,7 @@ grep -q 'worse_query_grant_ex(path, 0)' "$SRC/exploit/worse_query.m" \
 # T-006: real probe with TTL wired into hasSandboxAccess.
 grep -q 'probeCached' "$SRC/helpers/SandboxAccess.swift" \
   || fail "TTL-cached probe missing (T-006 regression)"
-if grep -q 'return SandboxAccess.hasAppGroup' "$SRC/helpers/KernelExploit.swift"; then
+if grep -q 'return SandboxAccess.hasAppGroup' "$SRC/helpers/AccessActivation.swift"; then
   fail "hasSandboxAccess fell back to the bare entitlement check (T-006 regression)"
 fi
 
@@ -88,7 +88,7 @@ grep -q 'invalidateProbeCache' "$SRC/helpers/SandboxAccess.swift" \
 
 # T-012: hardware/AI toggles must read CacheData slots, not CacheExtra.
 test -f "$SRC/helpers/MGCacheLayout.swift" || fail "MGCacheLayout.swift missing (T-012 regression)"
-test -f "$SRC/kexploit/MGImageReader.m" || fail "MGImageReader.m missing (T-012 regression)"
+test -f "$SRC/helpers/MGImageReader.m" || fail "MGImageReader.m missing (T-012 regression)"
 grep -q 'enum GestaltCacheDataBridge' "$SRC/helpers/GestaltPresets.swift" \
   || fail "CacheData bridge missing (T-012 regression)"
 grep -q 'MGCacheDataCoordinator.shared.resolveValidated' "$SRC/helpers/GestaltPresets.swift" \
@@ -100,7 +100,7 @@ grep -q 'MGCacheLayout.swift in Sources' "$ROOT/ThreeOneOSSix.xcodeproj/project.
 
 # spec 08-00-hotd0g-backend: the hotd0g shim must stay registered in the
 # build and reachable from the bridging header; the .hotd0g backend must be
-# wired into SandboxAccess and KernelExploit.
+# wired into SandboxAccess and AccessActivation.
 test -f "$SRC/exploit/hotd0g/Hotd0gShim.m" || fail "Hotd0gShim.m missing (hotd0g regression)"
 test -f "$SRC/exploit/hotd0g/Hotd0gShim.h" || fail "Hotd0gShim.h missing (hotd0g regression)"
 grep -q 'Hotd0gShim.m in Sources' "$ROOT/ThreeOneOSSix.xcodeproj/project.pbxproj" \
@@ -113,8 +113,8 @@ grep -q 'case hotd0g' "$SRC/helpers/SandboxAccess.swift" \
   || fail ".hotd0g backend missing from SandboxAccess (hotd0g regression)"
 grep -q 'Hotd0gAccess.probe()' "$SRC/helpers/SandboxAccess.swift" \
   || fail ".hotd0g probe not wired (hotd0g regression)"
-grep -q 'case .hotd0g' "$SRC/helpers/KernelExploit.swift" \
-  || fail ".hotd0g branch missing from KernelExploit (hotd0g regression)"
+grep -q '.hotd0g' "$SRC/helpers/AccessActivation.swift" \
+  || fail ".hotd0g branch missing from AccessActivation (hotd0g regression)"
 
 # spec 09-00 D-01/D-02 hardening guardrails: hotd0g real handle lifecycle,
 # worse_query non-destructive cache lifecycle, and fail-closed withGrant.
@@ -197,5 +197,29 @@ assert "for delay in [0.15, 0.3, 0.45] where handle == -12" in sa, "-12 lock-bus
 assert "case .hotd0g:" in sa and "guard handle >= 0" in sa, "hotd0g withGrant must guard handle >= 0"
 assert "_ = grant(path: directory)" not in sa, "withGrant still swallows grant result"
 PY
+
+# Audit hardening round 2: deletion surface + Gestalt lock guardrails.
+grep -q 'source mapping root unavailable' "$SRC/helpers/MigrationTreeScanner.swift" \
+  || fail "migration scan no longer fails closed on vanished source root"
+grep -q 'sweep refused: no source manifest' "$SRC/helpers/MigrationEngine.swift" \
+  || fail "migration sweep lost its empty-manifest refusal"
+grep -q 'isSafePayloadRelativePath' "$SRC/helpers/BackupCenter.swift" \
+  || fail "BackupCenter payload path validation missing"
+grep -q 'gestaltExclusiveAccess' "$SRC/helpers/BackupCenter.swift" \
+  || fail "BackupCenter MG restore lost Gestalt exclusive gate"
+grep -q 'BackupCenter.gestaltExclusiveAccess' "$SRC/helpers/MobileGestaltService.swift" \
+  || fail "Gestalt exclusive gate no longer registered"
+grep -q 'isSafeScratchPath' "$SRC/helpers/TempSpaceRegistry.swift" \
+  || fail "TempSpaceRegistry scratch whitelist missing"
+grep -q 'skipped read-only directory' "$SRC/helpers/LimitedCleanerService.swift" \
+  || fail "LimitedCleaner no longer skips read-only (AdLock) directories"
+grep -q 'enforceCacheExtraPolicy: true' "$SRC/helpers/FullBackupService.swift" \
+  || fail "FullBackup MG restore no longer enforces CacheExtra policy"
+grep -q 'Cross-entry transaction' "$SRC/helpers/FullBackupService.swift" \
+  || fail "FullBackup cross-entry rollback missing"
+grep -q 'stagingHoldsRollbackCopy' "$SRC/helpers/AppSaveBackupService.swift" \
+  || fail "AppSave rollback copy can again be deleted by defer cleanup"
+grep -q 'containerMatchesBundle' "$SRC/helpers/ContainerStore.swift" \
+  || fail "bundle/container binding check missing"
 
 echo "PASS: sandbox static guardrails"

@@ -496,7 +496,10 @@ enum PackageRepositoryNetworkClient {
         guard package.kind == .patch else {
             throw PackageRepositoryError.invalidPackage
         }
-        let fileURL = try await verifiedDownload(package, maximumBytes: nil)
+        let fileURL = try await verifiedDownload(
+            package,
+            maximumBytes: PatchPackageLimits.maximumPackageBytes
+        )
         defer { try? FileManager.default.removeItem(at: fileURL) }
         return try Data(contentsOf: fileURL, options: .mappedIfSafe)
     }
@@ -509,18 +512,36 @@ enum PackageRepositoryNetworkClient {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let dir = docs.appendingPathComponent("3106/IPAs", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let safeName = package.identifier
-            .replacingOccurrences(of: "/", with: "_")
-        let destination = dir
-            .appendingPathComponent("\(safeName)-\(package.version).ipa")
-        if FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.removeItem(at: destination)
+        // Manifest-controlled identifier/version become a file name: keep
+        // only path-safe characters so neither can traverse out of `dir`.
+        func safeComponent(_ value: String) -> String {
+            let mapped = value.map { character -> Character in
+                character.isLetter || character.isNumber
+                    || character == "." || character == "-" || character == "_"
+                    ? character : "_"
+            }
+            let joined = String(mapped)
+            return joined.isEmpty || joined.allSatisfy({ $0 == "." }) ? "_" : joined
         }
-        let (fileURL, _) = try await downloadFile(
-            from: package.downloadURL,
+        let destination = dir.appendingPathComponent(
+            "\(safeComponent(package.identifier))-\(safeComponent(package.version)).ipa"
+        )
+        // Verify size/SHA-256 (when the source declares them) before the
+        // file reaches the share sheet; only replace the previous IPA
+        // after verification succeeds.
+        let fileURL = try await verifiedDownload(
+            package,
             maximumBytes: 512 * 1024 * 1024
         )
-        try FileManager.default.moveItem(at: fileURL, to: destination)
+        do {
+            if FileManager.default.fileExists(atPath: destination.path) {
+                try FileManager.default.removeItem(at: destination)
+            }
+            try FileManager.default.moveItem(at: fileURL, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: fileURL)
+            throw error
+        }
         return destination
     }
 

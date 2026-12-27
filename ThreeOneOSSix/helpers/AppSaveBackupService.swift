@@ -80,7 +80,9 @@ enum AppSaveBackupService {
         guard !protectedBundleIDs.contains(app.bundleID) else {
             throw SaveBackupError.protectedBundle
         }
-        guard ContainerStore.isApplicationContainerPath(app.containerPath) else {
+        guard ContainerStore.isApplicationContainerPath(app.containerPath),
+              ContainerStore.containerMatchesBundle(path: app.containerPath,
+                                                    bundleID: app.bundleID) else {
             throw SaveBackupError.containerUnavailable
         }
 
@@ -272,7 +274,13 @@ enum AppSaveBackupService {
         // Resolve the current container fresh — never trust a stored UUID.
         guard let containerPath = ContainerStore.resolveAppContainerPath(
             bundleID: entry.manifest.bundleID
-        ), ContainerStore.isApplicationContainerPath(containerPath) else {
+        ), ContainerStore.isApplicationContainerPath(containerPath),
+              ContainerStore.containerMatchesBundle(path: containerPath,
+                                                   bundleID: entry.manifest.bundleID) else {
+            throw SaveBackupError.restoreTargetUnavailable
+        }
+        // Never swap Documents/Preferences under a running app.
+        guard !AppRunStateProbe.isRunning(bundleID: entry.manifest.bundleID) else {
             throw SaveBackupError.restoreTargetUnavailable
         }
 
@@ -305,13 +313,23 @@ enum AppSaveBackupService {
             throw SaveBackupError.manifestMissing
         }
 
-        let documentsSource = findDirectory(named: "Documents", under: scratch)
-        let preferencesSource = findDirectory(named: "Preferences", under: scratch)
+        let fm = FileManager.default
+        // Prefer archive-top-level directories; deep search only as legacy
+        // fallback (a nested same-name dir inside app data must not win).
+        func topLevelDirectory(_ name: String) -> URL? {
+            let candidate = scratch.appendingPathComponent(name, isDirectory: true)
+            var isDir: ObjCBool = false
+            return fm.fileExists(atPath: candidate.path, isDirectory: &isDir) && isDir.boolValue
+                ? candidate : nil
+        }
+        let documentsSource = topLevelDirectory("Documents")
+            ?? findDirectory(named: "Documents", under: scratch)
+        let preferencesSource = topLevelDirectory("Preferences")
+            ?? findDirectory(named: "Preferences", under: scratch)
         guard documentsSource != nil || preferencesSource != nil else {
             throw SaveBackupError.invalidArchive
         }
 
-        let fm = FileManager.default
         let targetDocuments = (containerPath as NSString).appendingPathComponent("Documents")
         let targetPreferences = (containerPath as NSString)
             .appendingPathComponent("Library/Preferences")
@@ -321,7 +339,9 @@ enum AppSaveBackupService {
         // recordOriginalIfNeeded call that silently no-opped on directories
         // and then removeItem destroyed the live data with no backup.
         pruneRestoreAsides(near: URL(fileURLWithPath: containerPath))
-        func restoreDirectory(source: URL, targetPath: String) throws {
+        // Returns the aside holding the pre-restore live directory (nil when
+        // the target did not exist), for two-directory transaction rollback.
+        func restoreDirectory(source: URL, targetPath: String) throws -> URL? {
             let fm = FileManager.default
             let targetURL = URL(fileURLWithPath: targetPath, isDirectory: true)
             let parent = targetURL.deletingLastPathComponent()
@@ -332,7 +352,13 @@ enum AppSaveBackupService {
                 isDirectory: true
             )
             try fm.copyItem(at: source, to: staging)
-            defer { try? fm.removeItem(at: staging) }
+            // After a successful swap, staging holds the ONLY rollback copy;
+            // it must survive until renamed to its aside name. The defer
+            // therefore only cleans up while staging is still our copy.
+            var stagingHoldsRollbackCopy = false
+            defer {
+                if !stagingHoldsRollbackCopy { try? fm.removeItem(at: staging) }
+            }
 
             var st = stat()
             let targetExists = lstat(targetURL.path, &st) == 0
@@ -345,29 +371,54 @@ enum AppSaveBackupService {
             if targetExists {
                 // Prefer atomic RENAME_SWAP: target path exists at every instant.
                 if renameatx_np(AT_FDCWD, staging.path, AT_FDCWD, targetURL.path, UInt32(RENAME_SWAP)) == 0 {
+                    stagingHoldsRollbackCopy = true
                     // staging now holds the pre-restore live directory; keep as aside.
                     let aside = parent.appendingPathComponent(
                         ".pre-restore-\(Int(Date().timeIntervalSince1970 * 1000))-\(targetURL.lastPathComponent)-\(UUID().uuidString.prefix(4))"
                     )
-                    _ = rename(staging.path, aside.path)
-                    return
+                    if rename(staging.path, aside.path) == 0 {
+                        return aside
+                    }
+                    // Aside rename failed: keep the rollback copy under its
+                    // staging name rather than letting cleanup delete it.
+                    log("savebackup: aside rename failed, rollback copy kept at \(staging.path)")
+                    return staging
                 }
-                // Fallback: atomic rename(2) over target (never move target away first).
-                guard rename(staging.path, targetURL.path) == 0 else {
-                    throw SaveBackupError.restoreTargetUnavailable
-                }
-                return
+                // No swap support: refuse rather than rename-over a non-empty
+                // live directory (which cannot succeed and risks partial state).
+                throw SaveBackupError.restoreTargetUnavailable
             }
             guard rename(staging.path, targetURL.path) == 0 else {
                 throw SaveBackupError.restoreTargetUnavailable
             }
+            return nil
         }
 
-        if let documentsSource {
-            try restoreDirectory(source: documentsSource, targetPath: targetDocuments)
-        }
-        if let preferencesSource {
-            try restoreDirectory(source: preferencesSource, targetPath: targetPreferences)
+        // Two-directory transaction: if Preferences fails after Documents
+        // swapped, swap Documents back from its aside before rethrowing.
+        var documentsAside: URL?
+        var documentsExisted = false
+        do {
+            if let documentsSource {
+                documentsExisted = fm.fileExists(atPath: targetDocuments)
+                documentsAside = try restoreDirectory(source: documentsSource,
+                                                      targetPath: targetDocuments)
+            }
+            if let preferencesSource {
+                _ = try restoreDirectory(source: preferencesSource,
+                                         targetPath: targetPreferences)
+            }
+        } catch {
+            if let documentsAside {
+                let targetURL = URL(fileURLWithPath: targetDocuments, isDirectory: true)
+                if renameatx_np(AT_FDCWD, documentsAside.path, AT_FDCWD,
+                                targetURL.path, UInt32(RENAME_SWAP)) != 0 {
+                    log("savebackup: Documents rollback swap failed; aside kept at \(documentsAside.path)")
+                }
+            } else if documentsSource != nil, !documentsExisted {
+                try? fm.removeItem(atPath: targetDocuments)
+            }
+            throw error
         }
         ActivityHistory.log(.restore, feature: "savebackup", entry.manifest.bundleID)
         SoundEffects.play(.success)

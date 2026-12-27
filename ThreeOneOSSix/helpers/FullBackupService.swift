@@ -297,28 +297,48 @@ enum FullBackupService {
         // Track aside parents so each gets pruned (asides live next to their
         // target: system Caches dirs, container roots, Documents/3106).
         var asideParents = Set<String>()
+        // Cross-entry transaction: every completed entry leaves a receipt;
+        // any later failure rolls completed entries back in reverse order
+        // (directory asides renamed back, file versions restored) instead
+        // of leaving a half-restored system.
+        var receipts: [RestoreReceipt] = []
 
-        for entry in entries {
-            let source = manifestDir.appendingPathComponent(entry)
-            guard FileManager.default.fileExists(atPath: source.path) else { continue }
-            guard let target = restoreTarget(forArchivePath: entry) else { continue }
+        do {
+            for entry in entries {
+                let source = manifestDir.appendingPathComponent(entry)
+                guard FileManager.default.fileExists(atPath: source.path) else {
+                    throw FullBackupError.manifestMissing
+                }
+                guard let target = restoreTarget(forArchivePath: entry) else {
+                    throw FullBackupError.invalidArchive
+                }
 
-            let grantHandle = target.grantDirectory.flatMap {
-                ContainerStore.grantContainerAccess($0)
+                let grantHandle = target.grantDirectory.flatMap {
+                    ContainerStore.grantContainerAccess($0)
+                }
+                defer {
+                    if let grantHandle, grantHandle >= 0 { SandboxAccess.release(grantHandle) }
+                }
+
+                if target.isBackupCenterIndex { restoredBackupCenter = true }
+                let receipt = try restoreEntry(
+                    source: source,
+                    targetPath: target.path,
+                    grantDirectory: target.grantDirectory,
+                    gestaltExclusive: target.isGestaltPlist,
+                    label: entry,
+                    asideParents: &asideParents
+                )
+                receipts.append(receipt)
             }
-            defer {
-                if let grantHandle, grantHandle >= 0 { SandboxAccess.release(grantHandle) }
+        } catch {
+            for receipt in receipts.reversed() {
+                rollback(receipt)
             }
-
-            if target.isBackupCenterIndex { restoredBackupCenter = true }
-            try restoreEntry(
-                source: source,
-                targetPath: target.path,
-                grantDirectory: target.grantDirectory,
-                gestaltExclusive: target.isGestaltPlist,
-                label: entry,
-                asideParents: &asideParents
-            )
+            if restoredBackupCenter {
+                BackupCenter.shared.reloadFromDisk()
+            }
+            throw error
         }
 
         for parent in asideParents {
@@ -339,6 +359,31 @@ enum FullBackupService {
     /// VerifiedFileWriter (auto-backup, in-place, read-back verified); the
     /// Gestalt plist additionally holds the shared exclusive lock so a
     /// concurrent editor's RMW cannot interleave with the restore.
+    ///
+    /// Receipt for cross-entry rollback: directory entries keep their
+    /// rename-aside, file entries keep the pre-write version record.
+    struct RestoreReceipt {
+        let targetPath: String
+        let asideURL: URL?
+        let fileVersion: BackupRecord?
+        let targetExisted: Bool
+    }
+
+    private static func rollback(_ receipt: RestoreReceipt) {
+        let fm = FileManager.default
+        if let asideURL = receipt.asideURL {
+            if fm.fileExists(atPath: receipt.targetPath) {
+                try? fm.removeItem(atPath: receipt.targetPath)
+            }
+            try? fm.moveItem(at: asideURL, to: URL(fileURLWithPath: receipt.targetPath))
+        } else if let version = receipt.fileVersion {
+            try? BackupCenter.shared.restore(version)
+        } else if !receipt.targetExisted {
+            try? fm.removeItem(atPath: receipt.targetPath)
+        }
+    }
+
+    @discardableResult
     static func restoreEntry(
         source: URL,
         targetPath: String,
@@ -346,7 +391,7 @@ enum FullBackupService {
         gestaltExclusive: Bool,
         label: String,
         asideParents: inout Set<String>
-    ) throws {
+    ) throws -> RestoreReceipt {
         let fm = FileManager.default
         let targetURL = URL(fileURLWithPath: targetPath)
         var isDirectory: ObjCBool = false
@@ -357,7 +402,7 @@ enum FullBackupService {
             // Same-volume rename keeps the live tree recoverable.
             let candidate = targetURL.deletingLastPathComponent()
                 .appendingPathComponent(
-                    ".pre-restore-\(Int(Date().timeIntervalSince1970 * 1000))-\(targetURL.lastPathComponent)",
+                    ".pre-restore-\(Int(Date().timeIntervalSince1970 * 1000))-\(targetURL.lastPathComponent)-\(UUID().uuidString.prefix(4))",
                     isDirectory: true
                 )
             try fm.moveItem(at: targetURL, to: candidate)
@@ -376,18 +421,22 @@ enum FullBackupService {
             if isDirectory.boolValue || !targetExists && isTree(source) {
                 // Directory tree: rename-aside already handled the live one.
                 try fm.copyItem(at: source, to: targetURL)
+                return RestoreReceipt(targetPath: targetPath, asideURL: asideURL,
+                                      fileVersion: nil, targetExisted: targetExists)
             } else {
                 // Regular file: verified pipeline (auto-backup + read-back).
                 var payload = try Data(contentsOf: source)
                 if targetURL.lastPathComponent.lowercased() == "cloudconfigurationdetails.plist" {
                     payload = try preservingCurrentIsSupervised(payload, currentTarget: targetURL)
                 }
-                try writeVerified(
+                let version = try writeVerified(
                     payload,
                     to: targetURL,
                     gestaltExclusive: gestaltExclusive,
                     label: label
                 )
+                return RestoreReceipt(targetPath: targetPath, asideURL: asideURL,
+                                      fileVersion: version, targetExisted: targetExists)
             }
         } catch {
             // Roll the rename back so the live path is never left missing.
@@ -434,9 +483,9 @@ enum FullBackupService {
         to target: URL,
         gestaltExclusive: Bool,
         label: String
-    ) throws {
+    ) throws -> BackupRecord? {
         let isMG = BackupCenter.isMobileGestaltTarget(target.path) || gestaltExclusive
-        let perform = {
+        let perform = { () throws -> BackupRecord? in
             if isMG {
                 guard let currentData = FileManager.default.contents(atPath: target.path),
                       let currentRoot = try? PropertyListSerialization.propertyList(from: currentData, options: [], format: nil) as? [String: Any],
@@ -444,12 +493,15 @@ enum FullBackupService {
                       case .success(let layout) = MGCacheDataCoordinator.shared.libraryLayout() else {
                     throw MobileGestaltError.backupIncompatible
                 }
+                // Enforce the same CacheExtra identity/capability policy as
+                // every other Gestalt writer: a full-backup payload must not
+                // restore spoofed product/board/cpu or internal flags.
                 try GestaltPlistIO.validateMGWriteCompatibility(
                     beforeRoot: currentRoot, afterRoot: afterRoot,
-                    layout: layout, enforceCacheExtraPolicy: false
+                    layout: layout, enforceCacheExtraPolicy: true
                 )
             }
-            _ = try VerifiedFileWriter.write(
+            return try VerifiedFileWriter.write(
                 data,
                 to: target,
                 feature: .gestalt,
@@ -458,9 +510,9 @@ enum FullBackupService {
             )
         }
         if gestaltExclusive || isMG {
-            try GestaltPlistIO.withExclusiveAccess(perform)
+            return try GestaltPlistIO.withExclusiveAccess(perform)
         } else {
-            try perform()
+            return try perform()
         }
     }
 
@@ -515,9 +567,16 @@ enum FullBackupService {
         manifestOSBuild: String
     ) throws {
         let fm = FileManager.default
+        // Duplicate entries would restore (and aside) the same tree twice;
+        // unknown entries must not be silently skipped mid-transaction.
+        guard Set(entries).count == entries.count else {
+            throw FullBackupError.invalidArchive
+        }
         for entry in entries {
             guard isSafeArchiveRelativePath(entry) else { throw FullBackupError.invalidArchive }
-            guard let target = restoreTarget(forArchivePath: entry) else { continue }
+            guard let target = restoreTarget(forArchivePath: entry) else {
+                throw FullBackupError.invalidArchive
+            }
 
             // Cross-osBuild never restores MG or system supervision config.
             let isSensitive = target.isGestaltPlist || entry.hasPrefix("ConfigurationProfiles/")

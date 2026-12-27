@@ -1,6 +1,7 @@
 import Foundation
 
 enum AppUpdateChecker {
+    static let autoCheckEnabledKey = "update.autoCheck.enabled"
     static let dismissedVersionKey = "update.dismissedVersion"
     static let lastForegroundCheckKey = "update.lastForegroundCheck"
     /// Foreground checks are throttled so every app-switch does not hit the
@@ -30,6 +31,32 @@ enum AppUpdateChecker {
         let url: URL
         /// IPA asset from the manifest, when present.
         var downloadURL: URL?
+    }
+
+    /// Automatic (cold-start/foreground) checks are opt-out; manual checks
+    /// from Settings always run regardless of this switch.
+    static var isAutoCheckEnabled: Bool {
+        UserDefaults.standard.object(forKey: autoCheckEnabledKey) as? Bool ?? true
+    }
+
+    static func setAutoCheckEnabled(_ value: Bool) {
+        UserDefaults.standard.set(value, forKey: autoCheckEnabledKey)
+    }
+
+    /// Only this project's Gitee release pages/assets may be opened from an
+    /// update offer. Manifest/API payloads are remote input: anything else
+    /// (other host, other repo, plain http, embedded credentials) is refused.
+    static func validatedOfferURL(_ url: URL) -> URL? {
+        guard url.scheme?.lowercased() == "https",
+              url.host?.lowercased() == "gitee.com",
+              url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443,
+              url.fragment == nil,
+              url.path.hasPrefix("/tangzhanyuan/3106/releases/"),
+              !url.pathComponents.contains("..") else {
+            return nil
+        }
+        return url
     }
 
     static var currentVersion: String {
@@ -129,7 +156,7 @@ enum AppUpdateChecker {
             return .failure(.badResponse)
         }
         if isNewer(remote, than: currentVersion) {
-            let url = decoded.pageURL ?? fallbackURL
+            let url = decoded.pageURL.flatMap(validatedOfferURL) ?? fallbackURL
             return .updateAvailable(Offer(version: remote, url: url))
         }
         return .upToDate
@@ -140,6 +167,7 @@ enum AppUpdateChecker {
     /// (the onAppear cold-start check remains unconditional). Offers fire
     /// the same alert as the cold-start path; failures are silent here.
     static func throttledForegroundCheck() async -> Offer? {
+        guard isAutoCheckEnabled else { return nil }
         let now = Date().timeIntervalSince1970
         let last = UserDefaults.standard.double(forKey: lastForegroundCheckKey)
         guard now - last >= foregroundThrottleInterval else { return nil }
@@ -148,6 +176,7 @@ enum AppUpdateChecker {
     }
 
     static func check() async -> Offer? {
+        guard isAutoCheckEnabled else { return nil }
         // No per-version suppression: the alert's second button is a plain
         // Cancel, so a release keeps prompting on the next launch or
         // foreground until it is installed.
@@ -177,7 +206,7 @@ enum AppUpdateChecker {
             let decoded = try JSONDecoder().decode(ReleasePayload.self, from: data)
             let remote = normalize(decoded.tagName)
             guard !remote.isEmpty else { return nil }
-            let url = decoded.pageURL ?? fallbackURL
+            let url = decoded.pageURL.flatMap(validatedOfferURL) ?? fallbackURL
             return Offer(version: remote, url: url)
         } catch {
             return nil
@@ -214,12 +243,14 @@ enum AppUpdateChecker {
             else { continue }
             let remote = normalize(manifest.version)
             guard !remote.isEmpty else { continue }
-            let page = manifest.page.flatMap(URL.init(string:)) ?? fallbackURL
+            let page = manifest.page
+                .flatMap(URL.init(string:))
+                .flatMap(validatedOfferURL) ?? fallbackURL
             // Only accept the asset when it really is an IPA; a manifest typo
             // should not turn "update" into a broken Safari download.
             let download = manifest.ipa
                 .flatMap(URL.init(string:))
-                .flatMap { $0.pathExtension.lowercased() == "ipa" ? $0 : nil }
+                .flatMap { $0.pathExtension.lowercased() == "ipa" ? validatedOfferURL($0) : nil }
             return Offer(version: remote, url: page, downloadURL: download)
         }
         return nil

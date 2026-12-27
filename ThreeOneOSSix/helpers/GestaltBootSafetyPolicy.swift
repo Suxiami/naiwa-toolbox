@@ -545,6 +545,12 @@ enum FileEditSafetyPolicy {
             let blockedPrefixes = [
                 "/system", "/private/preboot", "/usr", "/bin", "/sbin", "/dev",
                 "/private/var/keychains", "/private/var/db", "/private/var/mobileasset",
+                // Carrier bundle links are owned by the carrier-switch page;
+                // generic editors must not create/replace files inside
+                // BundleLinks (a stray Carrier2Bundle.bundle would break
+                // later switches). The switch engine does not go through
+                // this policy.
+                "/private/var/mobile/library/carrier bundles",
             ]
             for prefix in blockedPrefixes
             where path == prefix || path.hasPrefix(prefix + "/") {

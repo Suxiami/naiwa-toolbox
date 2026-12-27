@@ -58,6 +58,9 @@ struct PFXSpecSwitchesList: View {
     let groups: [String]
     let groupTitleKeys: [String: String]
     let ownedKeys: Set<String>
+    /// Snapshot scope isolating this page's baseline from other pages
+    /// sharing the same preference domain.
+    let snapshotScope: String
     let effectNoticeKey: String
     let riskNoticeKey: String
     let restoreSuccessKey: String
@@ -80,6 +83,7 @@ struct PFXSpecSwitchesList: View {
         groups: [String],
         groupTitleKeys: [String: String],
         ownedKeys: Set<String>,
+        snapshotScope: String,
         effectNoticeKey: String,
         riskNoticeKey: String,
         restoreSuccessKey: String = "pfx.restore_done_respring",
@@ -90,6 +94,7 @@ struct PFXSpecSwitchesList: View {
         self.groups = groups
         self.groupTitleKeys = groupTitleKeys
         self.ownedKeys = ownedKeys
+        self.snapshotScope = snapshotScope
         self.effectNoticeKey = effectNoticeKey
         self.riskNoticeKey = riskNoticeKey
         self.restoreSuccessKey = restoreSuccessKey
@@ -266,11 +271,15 @@ struct PFXSpecSwitchesList: View {
 
     private func loadState() {
         let targetDomain = domain
+        let scope = snapshotScope
+        let owned = ownedKeys
         runAsync(
             {
                 let existed = (try? PFXPreferenceStore.domainFileExists(targetDomain)) ?? true
                 let dict = try PFXPreferenceStore.readDomainDictionary(targetDomain)
-                let snap = PFXPreferenceStore.hasSnapshot(for: targetDomain)
+                let snap = PFXPreferenceStore.hasSnapshot(
+                    for: targetDomain, scope: scope, ownedKeys: owned
+                )
                 return (dict, existed, snap)
             },
             onSuccess: { tuple in
@@ -306,12 +315,15 @@ struct PFXSpecSwitchesList: View {
         guard !patch.isEmpty else { return }
         let targetDomain = domain
         let targetOwned = ownedKeys
+        let scope = snapshotScope
         runAsync(
             {
-                _ = try PFXPreferenceStore.applyChanges(targetDomain, changes: patch, snapshotOwnedKeys: targetOwned)
+                _ = try PFXPreferenceStore.applyChanges(targetDomain, changes: patch, snapshotOwnedKeys: targetOwned, scope: scope)
                 let dict = try PFXPreferenceStore.readDomainDictionary(targetDomain)
                 let existed = (try? PFXPreferenceStore.domainFileExists(targetDomain)) ?? true
-                let snap = PFXPreferenceStore.hasSnapshot(for: targetDomain)
+                let snap = PFXPreferenceStore.hasSnapshot(
+                    for: targetDomain, scope: scope, ownedKeys: targetOwned
+                )
                 return (dict, existed, snap)
             },
             onSuccess: { tuple in
@@ -334,9 +346,11 @@ struct PFXSpecSwitchesList: View {
 
     private func performRestore() {
         let targetDomain = domain
+        let scope = snapshotScope
+        let owned = ownedKeys
         runAsync(
             {
-                _ = try PFXPreferenceStore.restoreOwned(domain: targetDomain)
+                _ = try PFXPreferenceStore.restoreOwned(domain: targetDomain, scope: scope, ownedKeys: owned)
                 let dict = try PFXPreferenceStore.readDomainDictionary(targetDomain)
                 let existed = (try? PFXPreferenceStore.domainFileExists(targetDomain)) ?? true
                 return (dict, existed)

@@ -28,8 +28,11 @@ struct SettingsView: View {
                 switch outcome {
                 case .updateAvailable(let offer):
                     updateStatus = language.text("settings.update_new", offer.version)
-                    // Prefer the IPA the manifest pins; fall back to the page.
-                    updateURL = offer.downloadURL ?? offer.url
+                    // Prefer the IPA the manifest pins; re-validate at the
+                    // open site and fall back to the known release page.
+                    updateURL = AppUpdateChecker.validatedOfferURL(
+                        offer.downloadURL ?? offer.url
+                    ) ?? AppUpdateChecker.fallbackURL
                 case .upToDate:
                     updateStatus = language.text("settings.update_latest")
                 case .failure(let reason):
@@ -114,8 +117,15 @@ struct SettingsView: View {
                             systemImage: "speaker.wave.2"
                         )
                     }
-                    // W5d: store-artwork fallback for icon-less migration
-                    // rows; off keeps the app fully offline.
+                } header: {
+                    Text(language.text("settings.sound_effects"))
+                } footer: {
+                    Text(language.text("settings.sound_effects_footer"))
+                }
+
+                Section {
+                    // Store-artwork fallback for icon-less migration rows.
+                    // Opt-in: enabling sends bundle IDs to Apple for lookup.
                     Toggle(isOn: Binding(
                         get: { StoreIconFallbackService.isEnabled },
                         set: { StoreIconFallbackService.setEnabled($0) }
@@ -125,13 +135,20 @@ struct SettingsView: View {
                             systemImage: "network"
                         )
                     }
-                } header: {
-                    Text(language.text("settings.sound_effects"))
                 } footer: {
-                    Text(language.text("settings.sound_effects_footer"))
+                    Text(language.text("settings.storeicon_fallback_footer"))
                 }
 
                 Section {
+                    Toggle(isOn: Binding(
+                        get: { AppUpdateChecker.isAutoCheckEnabled },
+                        set: { AppUpdateChecker.setAutoCheckEnabled($0) }
+                    )) {
+                        Label(
+                            language.text("settings.update_auto"),
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                    }
                     Button {
                         checkUpdateManually()
                     } label: {
@@ -215,8 +232,6 @@ struct SettingsView: View {
                         Text(language.text(appState.isSupported ? "settings.supported" : "settings.unsupported"))
                         .foregroundStyle(appState.isSupported ? Color.green : Color.red)
                     }
-                    LabeledContent("iOS 17", value: ExploitSupportPolicy.verifiedIOS17Range)
-                    LabeledContent("iOS 18", value: ExploitSupportPolicy.verifiedIOS18Range)
                     LabeledContent(
                         "iOS 26",
                         value: "\(ExploitSupportPolicy.verifiedIOS26BadQueryRange) · \(ExploitSupportPolicy.verifiedIOS26WorseQueryRange)"

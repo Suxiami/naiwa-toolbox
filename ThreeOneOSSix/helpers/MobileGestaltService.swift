@@ -190,6 +190,9 @@ enum MobileGestaltService {
         BackupCenter.preRestoreValidator = { record, data in
             try MobileGestaltService.validateWholeFileRestore(record: record, payloadData: data)
         }
+        BackupCenter.gestaltExclusiveAccess = { body in
+            try GestaltPlistIO.withExclusiveAccess(body)
+        }
     }()
 
     private static func sysctlStringValue(_ name: String) -> String? {
@@ -246,6 +249,31 @@ enum MobileGestaltService {
             if let physicalBoard, let board = extra[IdentityKey.boardConfig] as? String, board != physicalBoard {
                 throw MobileGestaltError.backupIncompatible
             }
+            // Whole-file restore must not smuggle a spoofed CPU identity or
+            // internal-build capabilities past the field-editor policy.
+            let physicalCPU = GestaltPhysicalIdentityPolicy.physicalCPU(for: machine)
+            if let physicalCPU, let cpu = extra[IdentityKey.cpuType] as? String, cpu != physicalCPU {
+                throw MobileGestaltError.backupIncompatible
+            }
+            for key in [GestaltBootSafetyPolicy.CapabilityKey.internalInstall,
+                        GestaltBootSafetyPolicy.CapabilityKey.internalBuild,
+                        GestaltBootSafetyPolicy.CapabilityKey.internalSettings,
+                        GestaltBootSafetyPolicy.CapabilityKey.srd] {
+                if let n = extra[key] as? NSNumber, n.boolValue {
+                    throw MobileGestaltError.backupIncompatible
+                }
+            }
+            // Artwork subtype drives display/boot geometry; a payload whose
+            // artwork names a different device family is refused rather
+            // than silently applied.
+            if let artwork = extra[IdentityKey.artwork] as? [String: Any],
+               let subtype = artwork[subtypeKey] as? NSNumber,
+               let currentExtra = currentRoot["CacheExtra"] as? [String: Any],
+               let currentArtwork = currentExtra[IdentityKey.artwork] as? [String: Any],
+               let currentSubtype = currentArtwork[subtypeKey] as? NSNumber,
+               subtype.intValue != currentSubtype.intValue {
+                throw MobileGestaltError.backupIncompatible
+            }
         }
     }
 
@@ -289,6 +317,25 @@ enum MobileGestaltService {
             // plist. Never trust its non-identity values; rescue physical
             // hardware identity instead (works even across OTA CacheUUID).
             guard (snapshotExtra[productTypeKey] as? String) == machine, !machine.isEmpty else {
+                try applyPhysicalIdentityRescueLocked()
+                return
+            }
+            // Baseline trust requires board/CPU to agree with physical
+            // tables too, not just ProductType: a snapshot captured under
+            // partial spoofing must not become the restore source.
+            let baselineBoard = GestaltPhysicalIdentityPolicy.physicalBoard(
+                for: machine, sysctlModel: sysctlStringValue("hw.model")
+            )
+            let baselineCPU = GestaltPhysicalIdentityPolicy.physicalCPU(for: machine)
+            if let baselineBoard,
+               let board = snapshotExtra[IdentityKey.boardConfig] as? String,
+               board != baselineBoard {
+                try applyPhysicalIdentityRescueLocked()
+                return
+            }
+            if let baselineCPU,
+               let cpu = snapshotExtra[IdentityKey.cpuType] as? String,
+               cpu != baselineCPU {
                 try applyPhysicalIdentityRescueLocked()
                 return
             }

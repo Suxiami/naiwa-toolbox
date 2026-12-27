@@ -1,112 +1,14 @@
 import Foundation
 import Darwin
 
-// MARK: - Extra tests: kernel
+// MARK: - Extra tests: support policy
 
-func runExtraTests_kernel() {
-    // ExploitRetryPolicy: legacy canStart semantics preserved, kernel-only gate added.
+func runExtraTests_supportPolicy() {
+    // ExploitRetryPolicy: canStart semantics preserved.
     expect(ExploitRetryPolicy.canStart(isRunning: false, isSuccess: false),
            "legacy retry policy still allows explicit manual retry when clean")
     expectFalse(ExploitRetryPolicy.canStart(isRunning: true, isSuccess: false),
                 "legacy retry policy blocks running state")
-    expect(ExploitRetryPolicy.canStartKernelExploit(
-        isRunning: false, isSuccess: false, supported: true, dirtyLockout: false),
-        "kernel chain may start when clean, supported, idle and not already succeeded")
-    expectFalse(ExploitRetryPolicy.canStartKernelExploit(
-        isRunning: true, isSuccess: false, supported: true, dirtyLockout: false),
-        "kernel chain refuses concurrent start while running")
-    expectFalse(ExploitRetryPolicy.canStartKernelExploit(
-        isRunning: false, isSuccess: true, supported: true, dirtyLockout: false),
-        "kernel chain refuses re-run after success")
-    expectFalse(ExploitRetryPolicy.canStartKernelExploit(
-        isRunning: false, isSuccess: false, supported: false, dirtyLockout: false),
-        "kernel chain refuses unsupported runtime")
-    expectFalse(ExploitRetryPolicy.canStartKernelExploit(
-        isRunning: false, isSuccess: false, supported: true, dirtyLockout: true),
-        "kernel chain refuses dirty-kernel lockout")
-
-    // kern.boottime binding: only an actual physical reboot lifts dirty lockout.
-    let boot: TimeInterval = 1_700_000_000
-    expect(ExploitRetryPolicy.shouldBlockRetryForDirtyKernel(
-        flag: true, savedBootTime: boot, currentBootTime: boot),
-        "dirty kernel with unchanged boottime blocks retry after App relaunch")
-    expect(ExploitRetryPolicy.shouldBlockRetryForDirtyKernel(
-        flag: true, savedBootTime: boot, currentBootTime: boot + 0.5),
-        "sub-second boottime jitter still counts as the same boot")
-    expectFalse(ExploitRetryPolicy.shouldBlockRetryForDirtyKernel(
-        flag: true, savedBootTime: boot, currentBootTime: boot + 1.0),
-        "boottime differing by >=1s is treated as a reboot")
-    expectFalse(ExploitRetryPolicy.shouldBlockRetryForDirtyKernel(
-        flag: true, savedBootTime: boot, currentBootTime: boot + 3600),
-        "dirty kernel lockout lifts after real device reboot")
-    expectFalse(ExploitRetryPolicy.shouldBlockRetryForDirtyKernel(
-        flag: false, savedBootTime: boot, currentBootTime: boot),
-        "clean flag never blocks even with matching boottime")
-    expectFalse(ExploitRetryPolicy.shouldBlockRetryForDirtyKernel(
-        flag: true, savedBootTime: 0, currentBootTime: boot),
-        "missing saved boottime is handled by caller fail-closed path, pure helper false")
-    expect(ExploitRetryPolicy.shouldBlockRetryForDirtyKernel(
-        savedBootTime: boot, currentBootTime: boot, flag: true),
-        "argument-order overload agrees on dirty boottime block")
-
-    // Kernel version boundaries and exact build allowlist.
-    expect(ExploitSupportPolicy.supportsKernelExploit(major: 17, minor: 0, patch: 0),
-           "17.0 inside kernel version policy")
-    expect(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patch: 1),
-           "18.7.1 inside kernel version policy")
-    expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 18, minor: 7, patch: 2),
-                "18.7.2+ explicitly rejected by version policy")
-    expectFalse(ExploitSupportPolicy.supportsKernelExploit(major: 26, minor: 0, patch: 0),
-                "iOS 26 never enters kernel offsets_init")
-    expectFalse(ExploitSupportPolicy.supportsKernelExploit(
-        major: 17, minor: 6, patch: 1, isA10: true),
-        "A10 on iOS 17 rejected")
-    expect(ExploitSupportPolicy.isKernelBuildAllowed(
-        build: "21G93", major: 17, minor: 6, patch: 1),
-        "verified iPhone13,1 17.6.1 build 21G93 allowed")
-    expect(ExploitSupportPolicy.isKernelBuildAllowed(
-        build: "21C66", major: 17, minor: 2, patch: 1),
-        "verified 17.2.1 build 21C66 allowed")
-    expect(ExploitSupportPolicy.isKernelBuildAllowed(
-        build: "22G100", major: 18, minor: 6, patch: 2),
-        "verified 18.6.2 build 22G100 allowed")
-    expect(ExploitSupportPolicy.isKernelBuildAllowed(
-        build: "22H31", major: 18, minor: 7, patch: 1),
-        "verified 18.7.1 build 22H31 allowed")
-    expectFalse(ExploitSupportPolicy.isKernelBuildAllowed(
-        build: "22H124", major: 18, minor: 7, patch: 2),
-        "18.7.2 build rejected by exact build allowlist")
-    expectFalse(ExploitSupportPolicy.isKernelBuildAllowed(
-        build: "22H20", major: 18, minor: 7, patch: 2),
-        "version tuple must match build (18.7 build string on 18.7.2 refused)")
-    expectFalse(ExploitSupportPolicy.isKernelBuildAllowed(
-        build: "21G999", major: 17, minor: 6, patch: 1),
-        "unlisted 17.6.1 build fails closed")
-    expectFalse(ExploitSupportPolicy.isKernelBuildAllowed(
-        build: "", major: 17, minor: 6, patch: 1),
-        "empty build fails closed in isKernelBuildAllowed")
-    expectFalse(ExploitSupportPolicy.isKernelBuildAllowed(
-        build: "23A344", major: 26, minor: 0, patch: 0),
-        "iOS 26 build fails closed in kernel build allowlist")
-
-    // Positive SoC allowlist.
-    expect(ExploitSupportPolicy.isKernelSoCFamilyAllowed(0x07d34b9f, major: 17),
-           "A12 Vortex/Tempest positive allowlist hit")
-    expect(ExploitSupportPolicy.isKernelSoCFamilyAllowed(0x8765edea, major: 17),
-           "A16 positive allowlist hit")
-    expect(ExploitSupportPolicy.isKernelSoCFamilyAllowed(0x204526d0, major: 18),
-           "A18 Tupai positive allowlist hit on 18")
-    expect(ExploitSupportPolicy.isKernelSoCFamilyAllowed(0x6f5129ac, major: 18),
-           "M4 Donan positive allowlist hit on 18")
-    expect(ExploitSupportPolicy.isKernelSoCFamilyAllowed(0x67ceee93, major: 18),
-           "A10 Hurricane allowed on iOS 18 offsets")
-    expectFalse(ExploitSupportPolicy.isKernelSoCFamilyAllowed(0x67ceee93, major: 17),
-                "A10 Hurricane refused on iOS 17")
-    expectFalse(ExploitSupportPolicy.isKernelSoCFamilyAllowed(0, major: 17),
-                "zero/failed sysctl cpufamily refused")
-    expectFalse(ExploitSupportPolicy.isKernelSoCFamilyAllowed(0xDEADBEEF, major: 18),
-                "unknown cpufamily refused (no A12 fallback)")
-
     // worse_query: 26.7.3 expansion, exact 26.6.2 build evidence, 27.x train guard.
     expect(ExploitSupportPolicy.supportsWorseQuery(major: 26, minor: 7, patch: 3),
            "iOS 26.7.3 supported by worse_query")
@@ -238,6 +140,18 @@ func runExtraTests_mg() {
 
     let mgPath = "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist"
     expect(FileEditSafetyPolicy.blockedReason(for: mgPath) == "filereplace.blocked.prefix", "MG cache blocked by prefix code")
+    expect(
+        FileEditSafetyPolicy.blockedReason(
+            for: "/private/var/mobile/Library/Carrier Bundles/BundleLinks/Carrier2Bundle.bundle"
+        ) == "filereplace.blocked.prefix",
+        "Carrier Bundles BundleLinks blocked for generic editors"
+    )
+    expect(
+        FileEditSafetyPolicy.blockedReason(
+            for: "/var/mobile/Library/Carrier Bundles/BundleLinks/new.plist"
+        ) != nil,
+        "Carrier Bundles blocked via /var spelling"
+    )
     expect(FileEditSafetyPolicy.blockedReason(for: "/var/containers/Shared/SystemGroup/x/com.apple.MobileGestalt.plist") == "filereplace.blocked.prefix", "MG /var variant blocked")
     expect(FileEditSafetyPolicy.blockedReason(for: mgPath.uppercased()) == "filereplace.blocked.prefix", "MG uppercase variant blocked")
     expect(FileEditSafetyPolicy.blockedReason(for: "/private/var/mobile/Library/Preferences/IOMobileGraphicsFamily.plist") != nil, "IOMobileGraphicsFamily blocked")

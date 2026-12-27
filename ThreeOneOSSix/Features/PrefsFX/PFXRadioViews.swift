@@ -104,6 +104,14 @@ struct PFXAirDropSettingsView: View {
             }
 
             Section {
+                // Explicit close/default entry, available even without a
+                // snapshot (e.g. permanent-Everyone was enabled elsewhere).
+                Button(role: .destructive) {
+                    performClosePermanentEveryone()
+                } label: {
+                    Label(language.text("pfx.airdrop.close_default"), systemImage: "person.crop.circle.badge.xmark")
+                }
+                .disabled(isBusy || (!baselineUnlimited && !baselineEveryoneSelected))
                 Button {
                     showRestoreConfirm = true
                 } label: {
@@ -186,7 +194,7 @@ struct PFXAirDropSettingsView: View {
             {
                 let dict = try PFXPreferenceStore.readDomainDictionary(.sharingd)
                 let existed = (try? PFXPreferenceStore.domainFileExists(.sharingd)) ?? true
-                let snap = PFXPreferenceStore.hasSnapshot(for: .sharingd)
+                let snap = PFXPreferenceStore.hasSnapshot(for: .sharingd, scope: "airdrop", ownedKeys: PFXRadioCore.airDropOwnedKeys)
                 return (dict, existed, snap)
             },
             onSuccess: { tuple in
@@ -202,7 +210,8 @@ struct PFXAirDropSettingsView: View {
                 _ = try PFXPreferenceStore.applyChanges(
                     .sharingd,
                     changes: patch,
-                    snapshotOwnedKeys: PFXRadioCore.airDropOwnedKeys
+                    snapshotOwnedKeys: PFXRadioCore.airDropOwnedKeys,
+                    scope: "airdrop"
                 )
                 let dict = try PFXPreferenceStore.readDomainDictionary(.sharingd)
                 let existed = (try? PFXPreferenceStore.domainFileExists(.sharingd)) ?? true
@@ -222,10 +231,36 @@ struct PFXAirDropSettingsView: View {
         statusText = nil
     }
 
+    private func performClosePermanentEveryone() {
+        runAsync(
+            {
+                _ = try PFXPreferenceStore.applyChanges(
+                    .sharingd,
+                    changes: PFXRadioCore.airDropChanges(
+                        unlimitedEveryone: false,
+                        setEveryoneNow: false,
+                        baseline: [:]
+                    ),
+                    snapshotOwnedKeys: PFXRadioCore.airDropOwnedKeys,
+                    scope: "airdrop"
+                )
+                let dict = try PFXPreferenceStore.readDomainDictionary(.sharingd)
+                let existed = (try? PFXPreferenceStore.domainFileExists(.sharingd)) ?? true
+                let snap = PFXPreferenceStore.hasSnapshot(for: .sharingd, scope: "airdrop", ownedKeys: PFXRadioCore.airDropOwnedKeys)
+                return (dict, existed, snap)
+            },
+            onSuccess: { tuple in
+                applyDiskState(dict: tuple.0, existed: tuple.1, snap: tuple.2)
+                statusIsError = false
+                statusText = language.text("pfx.airdrop.close_done")
+            }
+        )
+    }
+
     private func performRestore() {
         runAsync(
             {
-                _ = try PFXPreferenceStore.restoreOwned(domain: .sharingd)
+                _ = try PFXPreferenceStore.restoreOwned(domain: .sharingd, scope: "airdrop", ownedKeys: PFXRadioCore.airDropOwnedKeys)
                 let dict = try PFXPreferenceStore.readDomainDictionary(.sharingd)
                 let existed = (try? PFXPreferenceStore.domainFileExists(.sharingd)) ?? true
                 return (dict, existed)
@@ -416,7 +451,7 @@ struct PFXWatchPairingView: View {
             {
                 let dict = try PFXPreferenceStore.readDomainDictionary(.nanoRegistry)
                 let existed = (try? PFXPreferenceStore.domainFileExists(.nanoRegistry)) ?? true
-                return (dict, existed, PFXPreferenceStore.hasSnapshot(for: .nanoRegistry))
+                return (dict, existed, PFXPreferenceStore.hasSnapshot(for: .nanoRegistry, scope: "watch", ownedKeys: PFXRadioCore.watchOwnedKeys))
             },
             onSuccess: { tuple in
                 applyDiskState(dict: tuple.0, existed: tuple.1, snap: tuple.2)
@@ -435,7 +470,8 @@ struct PFXWatchPairingView: View {
                 _ = try PFXPreferenceStore.applyChanges(
                     .nanoRegistry,
                     changes: changes,
-                    snapshotOwnedKeys: PFXRadioCore.watchOwnedKeys
+                    snapshotOwnedKeys: PFXRadioCore.watchOwnedKeys,
+                    scope: "watch"
                 )
                 let dict = try PFXPreferenceStore.readDomainDictionary(.nanoRegistry)
                 let existed = (try? PFXPreferenceStore.domainFileExists(.nanoRegistry)) ?? true
@@ -453,13 +489,14 @@ struct PFXWatchPairingView: View {
         confirmKind = nil
         runAsync(
             {
-                if PFXPreferenceStore.hasSnapshot(for: .nanoRegistry) {
-                    _ = try PFXPreferenceStore.restoreOwned(domain: .nanoRegistry)
+                if PFXPreferenceStore.hasSnapshot(for: .nanoRegistry, scope: "watch", ownedKeys: PFXRadioCore.watchOwnedKeys) {
+                    _ = try PFXPreferenceStore.restoreOwned(domain: .nanoRegistry, scope: "watch", ownedKeys: PFXRadioCore.watchOwnedKeys)
                 } else {
                     _ = try PFXPreferenceStore.removeKeys(
                         domain: .nanoRegistry,
                         keys: PFXRadioCore.watchOwnedKeys,
-                        snapshotOwnedKeys: PFXRadioCore.watchOwnedKeys
+                        snapshotOwnedKeys: PFXRadioCore.watchOwnedKeys,
+                        scope: "watch"
                     )
                 }
                 let dict = try PFXPreferenceStore.readDomainDictionary(.nanoRegistry)

@@ -27,8 +27,7 @@ struct OnboardingView: View {
             major: versions.major,
             minor: versions.minor,
             patch: versions.patch,
-            build: AppInfo.osBuild,
-            isA10: DeviceCPU.isA10
+            build: AppInfo.osBuild
         )
     }
 
@@ -38,8 +37,7 @@ struct OnboardingView: View {
             minor: versions.minor,
             patch: versions.patch,
             build: AppInfo.osBuild,
-            osVersion: "iOS \(AppInfo.osVersion) (\(AppInfo.osBuild))",
-            isA10: DeviceCPU.isA10
+            osVersion: "iOS \(AppInfo.osVersion) (\(AppInfo.osBuild))"
         )
     }
 
@@ -132,18 +130,6 @@ struct OnboardingView: View {
 
     private var versionMatrix: some View {
         VStack(alignment: .leading, spacing: 10) {
-            versionRow(
-                icon: "checkmark.circle.fill",
-                title: "iOS 17",
-                value: ExploitSupportPolicy.verifiedIOS17Range,
-                color: .green
-            )
-            versionRow(
-                icon: "checkmark.circle.fill",
-                title: "iOS 18",
-                value: ExploitSupportPolicy.verifiedIOS18Range,
-                color: .green
-            )
             versionRow(
                 icon: "checkmark.circle.fill",
                 title: "iOS 26",
