@@ -6,6 +6,49 @@ import Foundation
 enum FXLayoutCore {
     typealias Layout = [String: Any]
 
+    // MARK: - Shared IconState write coordination
+
+    /// Serializes every IconState/DesiredIconState read-modify-write across
+    /// modules (home-layout organizer and icon themes both rewrite the whole
+    /// file). Hold it for the full RMW, not just the final write.
+    private static let iconStateLock = NSLock()
+
+    static func withIconStateLock<T>(_ body: () throws -> T) rethrows -> T {
+        iconStateLock.lock()
+        defer { iconStateLock.unlock() }
+        return try body()
+    }
+
+    private static let lastWriteAtKey = "iconstate.lastWriteAt"
+    private static let lastWriterKey = "iconstate.lastWriter"
+
+    /// Records a completed IconState write so the other module can tell
+    /// whether a snapshot it is about to restore predates that write.
+    static func recordIconStateWrite(writer: String, at date: Date = Date()) {
+        let defaults = UserDefaults.standard
+        defaults.set(date.timeIntervalSince1970, forKey: lastWriteAtKey)
+        defaults.set(writer, forKey: lastWriterKey)
+    }
+
+    static func iconStateLastWrite() -> (writer: String, at: Date)? {
+        let defaults = UserDefaults.standard
+        let at = defaults.double(forKey: lastWriteAtKey)
+        guard at > 0, let writer = defaults.string(forKey: lastWriterKey) else { return nil }
+        return (writer, Date(timeIntervalSince1970: at))
+    }
+
+    /// True when `snapshotDate` predates the other module's latest IconState
+    /// write, i.e. restoring it would erase that module's changes.
+    static func snapshotPredatesOtherWrite(
+        snapshotDate: Date,
+        restoringWriter: String
+    ) -> Bool {
+        guard let last = iconStateLastWrite(), last.writer != restoringWriter else {
+            return false
+        }
+        return snapshotDate < last.at
+    }
+
     /// Reverse-DNS bundle identifier: at least two non-empty dot-separated
     /// segments made of ASCII letters, digits or hyphens (length <= 255).
     static func validBundleID(_ value: String) -> Bool {

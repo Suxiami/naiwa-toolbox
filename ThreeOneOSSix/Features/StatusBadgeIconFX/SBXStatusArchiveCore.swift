@@ -60,7 +60,69 @@ enum SBXStatusArchiveCore {
     ]
     private static let bluetoothChain = ["STStatusBarDataBluetoothEntry", "STStatusBarDataEntry", "NSObject"]
 
-    static func data(from rawConfig: SBXStatusConfig) -> Data {
+    /// Cellular fields recovered from an existing archive, used to avoid
+    /// clobbering signal bars / network type / carrier name when the user
+    /// only edited the badge (or another single field).
+    struct ExistingCellular: Equatable {
+        var carrier: String?
+        var bars: Int?
+        var type: Int?
+    }
+
+    /// Parses `cellularEntry` / `secondaryCellularEntry` out of an existing
+    /// NSKeyedArchiver graph. Returns [:] for anything unparseable; callers
+    /// then fall back to config values exactly as before.
+    static func existingCellular(from archiveData: Data) -> [String: ExistingCellular] {
+        guard let raw = try? PropertyListSerialization.propertyList(
+                  from: archiveData, options: [], format: nil
+              ),
+              let top = raw as? [String: Any],
+              let objects = top["$objects"] as? [Any] else {
+            return [:]
+        }
+        func uidIndex(_ value: Any?) -> Int? {
+            guard let value else { return nil }
+            if let number = value as? NSNumber { return number.intValue }
+            // CFKeyedArchiverUID exposes its index via the `value` key.
+            if let object = value as? NSObject,
+               let number = object.value(forKey: "value") as? NSNumber {
+                return number.intValue
+            }
+            return nil
+        }
+        func resolve(_ value: Any?) -> Any? {
+            guard let index = uidIndex(value), objects.indices.contains(index) else {
+                return value
+            }
+            return objects[index]
+        }
+        var result: [String: ExistingCellular] = [:]
+        for object in objects {
+            guard let dict = object as? [String: Any] else { continue }
+            for key in ["cellularEntry", "secondaryCellularEntry"] {
+                guard let entry = resolve(dict[key]) as? [String: Any] else { continue }
+                var fields = ExistingCellular()
+                if let carrier = resolve(entry["string"]) as? String, carrier != "$null" {
+                    fields.carrier = carrier
+                }
+                if let bars = entry["displayValue"] as? NSNumber {
+                    fields.bars = bars.intValue
+                } else if let bars = entry["rawValue"] as? NSNumber {
+                    fields.bars = bars.intValue
+                }
+                if let type = entry["type"] as? NSNumber {
+                    fields.type = type.intValue
+                }
+                result[key] = fields
+            }
+        }
+        return result
+    }
+
+    static func data(
+        from rawConfig: SBXStatusConfig,
+        existingCellular: [String: ExistingCellular] = [:]
+    ) -> Data {
         let config = SBXStatusCore.normalized(rawConfig)
         var objects: [SBXPlistValue] = [.string("$null")]
 
@@ -90,7 +152,7 @@ enum SBXStatusArchiveCore {
             return uid(idx)
         }
 
-        func addCellular(_ carrier: String?, bars: Int?, type: Int) -> Int {
+        func addCellular(_ carrier: String?, badge: String, bars: Int?, type: Int) -> Int {
             let clampedBars = max(0, min(4, bars ?? 4))
             let clampedType = max(0, min(15, type))
             let textRef: SBXPlistValue
@@ -99,8 +161,12 @@ enum SBXStatusArchiveCore {
             } else {
                 textRef = uid(0)
             }
+            // Empty badge writes null, identical to the pre-badge archive.
+            let badgeRef: SBXPlistValue = badge.isEmpty
+                ? uid(0)
+                : uid(add(.string(String(badge.prefix(64)))))
             return add(.dict([
-                ("badgeString", uid(0)),
+                ("badgeString", badgeRef),
                 ("callForwardingEnabled", .bool(false)),
                 ("crossfadeString", textRef),
                 ("displayRawValue", .int(0)),
@@ -199,17 +265,27 @@ enum SBXStatusArchiveCore {
             ]))
         }
 
-        let hasPrimaryCellular = (config.carrierOn && !config.carrier.isEmpty) || config.gsmOn || config.networkTypeOn
+        let hasPrimaryCellular = (config.carrierOn && !config.carrier.isEmpty) || config.gsmOn
+            || config.networkTypeOn || !config.carrierBadge.isEmpty
         if hasPrimaryCellular {
-            let name = config.carrierOn ? config.carrier : nil
-            let bars = config.gsmOn ? config.gsmBars : nil
-            dataPairs.append(("cellularEntry", uid(addCellular(name, bars: bars, type: config.cellularType))))
+            // Fields the user did not enable keep the existing entry's
+            // values instead of hardcoded defaults (badge-only edits must
+            // not pin signal to 4 bars or rewrite the network type).
+            let existing = existingCellular["cellularEntry"]
+            let name = config.carrierOn ? config.carrier : existing?.carrier
+            let bars = config.gsmOn ? config.gsmBars : existing?.bars
+            let type = config.networkTypeOn
+                ? config.cellularType
+                : (existing?.type ?? config.cellularType)
+            dataPairs.append(("cellularEntry", uid(addCellular(name, badge: config.carrierBadge, bars: bars, type: type))))
         }
-        if (config.secondaryCarrierOn && !config.secondaryCarrier.isEmpty) || config.secondaryGsmOn {
-            let name = config.secondaryCarrierOn ? config.secondaryCarrier : nil
-            let bars = config.secondaryGsmOn ? config.secondaryGsmBars : nil
-            let secondaryType = hasPrimaryCellular ? 0 : config.cellularType
-            dataPairs.append(("secondaryCellularEntry", uid(addCellular(name, bars: bars, type: secondaryType))))
+        if (config.secondaryCarrierOn && !config.secondaryCarrier.isEmpty) || config.secondaryGsmOn
+            || !config.secondaryCarrierBadge.isEmpty {
+            let existing = existingCellular["secondaryCellularEntry"]
+            let name = config.secondaryCarrierOn ? config.secondaryCarrier : existing?.carrier
+            let bars = config.secondaryGsmOn ? config.secondaryGsmBars : existing?.bars
+            let secondaryType = existing?.type ?? (hasPrimaryCellular ? 0 : config.cellularType)
+            dataPairs.append(("secondaryCellularEntry", uid(addCellular(name, badge: config.secondaryCarrierBadge, bars: bars, type: secondaryType))))
         }
         if config.timeOn && !config.time.isEmpty {
             let entryIdx = addStringEntry(config.time)

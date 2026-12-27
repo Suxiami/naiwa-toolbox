@@ -252,9 +252,9 @@ func runExtraPFX() {
 
     // MARK: 8. SystemTweaks catalog + inter-page isolation simulation
     let sys = PFXSystemTweaksCore.specs
-    expect(sys.count == 11, "SystemTweaks has exactly 11 specs")
-    expect(PFXSystemTweaksCore.mainKeys.count == 11, "SystemTweaks 11 unique main keys")
-    expect(PFXSystemTweaksCore.allOwnedKeys.count == 11, "SystemTweaks ownedKeys = 11")
+    expect(sys.count == 17, "SystemTweaks has exactly 17 specs")
+    expect(PFXSystemTweaksCore.mainKeys.count == 17, "SystemTweaks 17 unique main keys")
+    expect(PFXSystemTweaksCore.allOwnedKeys.count == 17, "SystemTweaks ownedKeys = 17")
     expect(PFXLiquidGlassCore.allOwnedKeys.intersection(PFXSystemTweaksCore.allOwnedKeys).isEmpty, "LG and System ownedKeys strictly disjoint")
     expect(PFXSystemTweaksCore.timeFormatKey == "AppleICUTimeFormatStrings", "time format key exact")
     expect(PFXPreferenceCore.valuesEqual(PFXSystemTweaksCore.timeFormatValue, ["1": "HH:mm:ss", "2": "HH:mm:ss"]), "AppleICUTimeFormatStrings exact dict")
@@ -268,6 +268,11 @@ func runExtraPFX() {
     expect(sys.contains { spec in spec.key == "SBHideLowPowerAlerts" && (spec.activeValue as? Bool == true) }, "SBHideLowPowerAlerts present")
     expect(sys.contains { spec in spec.key == "SBDontLockAfterCrash" && (spec.activeValue as? Bool == true) }, "SBDontLockAfterCrash present")
     expect(sys.contains { spec in spec.key == "SBShowRSSI" && (spec.activeValue as? Bool == true) }, "SBShowRSSI present")
+    for key in ["SBStatusBarSingleTapOpensControlCenter", "SBSuppressNoSimAlert",
+                "SBAllowNotificationsDuringScreenSharing", "SBForceAllAppsToSupportLimitedResizing",
+                "SBDisableSnapshots", "SBSuppressAppShortcutTruncation"] {
+        expect(sys.contains { spec in spec.key == key && (spec.activeValue as? Bool == true) }, "\(key) present Bool true")
+    }
 
     // Simulate LG apply -> System apply -> LG disable, verifying no cross-page clobbering.
     let sharedStart: [String: Any] = ["AppleLanguages": ["zh-Hans"], "Unrelated": 7]
@@ -312,13 +317,23 @@ func runExtraPFX() {
 
     // MARK: 9. Camera catalog & availability predicates
     let cam = PFXCameraSwitchesCore.specs
-    expect(cam.count == 21, "Camera catalog has 21 Bool switches")
-    expect(PFXCameraSwitchesCore.mainKeys.count == 21, "Camera main keys unique")
-    expect(cam.allSatisfy { spec in spec.activeValue is Bool }, "All camera specs default Bool activeValue")
+    expect(cam.count == 22, "Camera catalog has 22 switches")
+    expect(PFXCameraSwitchesCore.mainKeys.count == 22, "Camera main keys unique")
+    expect(cam.filter { $0.key != "CAMFeatureDevelopmentPersonalPhotographerSupported" }.allSatisfy { spec in spec.activeValue is Bool }, "Camera specs Bool activeValue except Personal Photographer int 1")
     expect(cam.contains { spec in spec.key == "CAMUserPreferenceEnableHistogram" && spec.companionKeys["CAMFeatureDevelopmentEnableHistogram"] as? Bool == true }, "Histogram + companion exact")
     expect(cam.contains { spec in spec.key == "CAMUserPreferenceEnableZoomPIP" }, "Telephoto PIP key exact")
     expect(cam.contains { spec in spec.key == "CAMUserPreferenceEnableCaptureIndicators" && spec.companionKeys["CAMFeatureDevelopmentCaptureIndicatorsSupported"] as? Bool == true }, "Capture indicators + companion exact")
     expect(cam.contains { spec in spec.key == "CAMFeatureDevelopmentFrontRearSimultaneousVideo" && spec.companionKeys.count == 2 }, "Dual video key + 2 companions")
+    expect(cam.contains { spec in
+        spec.key == "CAMFeatureDevelopmentPersonalPhotographerSupported"
+            && (spec.activeValue as? Int) == 1
+            && spec.companionKeys.count == 2
+            && spec.companionKeys["CAMFeatureDevelopmentPersonalPhotographerInVideoModeSupported"] as? Bool == true
+            && spec.companionKeys["CAMFeatureDevelopmentAlwaysShowPersonalPhotographerCaptureButton"] as? Bool == true
+            && spec.minOSMajor == 27
+    }, "Personal Photographer int 1 + 2 companions + iOS 27 gate")
+    expectFalse(PFXCameraSwitchesCore.isSwitchAvailable(minOSMajor: 27, maxIPhoneMajor: nil, osMajor: 26, iPhoneMajor: 17), "personal photographer hidden below iOS 27")
+    expect(PFXCameraSwitchesCore.isSwitchAvailable(minOSMajor: 27, maxIPhoneMajor: nil, osMajor: 27, iPhoneMajor: 17), "personal photographer shown on iOS 27")
     expect(PFXCameraSwitchesCore.isSwitchAvailable(minOSMajor: nil, maxIPhoneMajor: 12, osMajor: 18, iPhoneMajor: 12), "camera night mode shown on iPhone12 hardware")
     expectFalse(PFXCameraSwitchesCore.isSwitchAvailable(minOSMajor: nil, maxIPhoneMajor: 12, osMajor: 18, iPhoneMajor: 13), "camera night mode hidden on newer iPhone hardware")
     expect(PFXCameraSwitchesCore.isSwitchAvailable(minOSMajor: nil, maxIPhoneMajor: 12, osMajor: 18, iPhoneMajor: nil), "nil iPhoneMajor follows Facet permissive rule")
@@ -347,6 +362,14 @@ func runExtraPFX() {
     let adOff = PFXRadioCore.airDropChanges(unlimitedEveryone: false, setEveryoneNow: false, baseline: [:])
     let adOffDict = PFXPreferenceCore.applyingChanges(adDict, changes: adOff)
     expect(!PFXRadioCore.isAirDropPermanentEveryone(in: adOffDict) && adOffDict["OverrideTimeLimitEveryoneMode"] == nil, "AirDrop OFF removes override key")
+    // Regression: OFF with an active baseline must still remove both keys
+    // (writing baseline back made permanent-Everyone impossible to close).
+    let adOffActive = PFXRadioCore.airDropChanges(
+        unlimitedEveryone: false, setEveryoneNow: false,
+        baseline: ["OverrideTimeLimitEveryoneMode": true, "DiscoverableMode": "Everyone"])
+    expect(adOffActive["OverrideTimeLimitEveryoneMode"]! == nil
+        && adOffActive["DiscoverableMode"]! == nil,
+        "AirDrop OFF removes keys even when baseline is active")
 
     let wKeys = PFXRadioCore.watchOwnedKeys
     let expectedWKeys: Set<String> = [
@@ -488,6 +511,30 @@ func runExtraPFX() {
     switch PFXSettingsTransferCore.validateAndFilter(jsonData: makePayload(valuesObject: ["UnknownA": true, "UnknownB": "hi"]), allowedKeys: PFXSettingsTransferCore.allowedKeys) {
     case .success(let vals): expect(vals.isEmpty, "unknown-only payload filters to empty dict")
     case .failure: expect(false, "unknown keys are filtered, not fatal")
+    }
+
+    // Scoped snapshots: a legacy shared snapshot split by owned keys must
+    // only restore the owning page's keys, and scope survives encoding.
+    do {
+        let shared = PFXPreferenceCore.makeSnapshot(
+            domain: .globalPreferences,
+            ownedKeys: ["glassKey", "tweakKey"],
+            current: ["glassKey": 1, "tweakKey": 2]
+        )
+        let glassOnly = shared.filtered(to: ["glassKey"])
+        expect(glassOnly.ownedKeys == ["glassKey"], "scoped snapshot keeps only page keys")
+        let restored = glassOnly.restoring(current: ["glassKey": 9, "tweakKey": 9])
+        expect(restored["glassKey"] as? Int == 1, "scoped restore rewrites own key")
+        expect(restored["tweakKey"] as? Int == 9, "scoped restore leaves other page key")
+        var scoped = glassOnly
+        scoped.scope = "liquidGlass"
+        let decoded = try PFXPreferenceCore.decodeSnapshot(
+            from: PFXPreferenceCore.encodeSnapshot(scoped)
+        )
+        expect(decoded.scope == "liquidGlass", "snapshot scope round-trips")
+        expect(decoded.ownedKeys == ["glassKey"], "scoped snapshot keys round-trip")
+    } catch {
+        expect(false, "scoped snapshot tests threw \(error)")
     }
 
     print("PFX unit tests completed: checks=\(checks), failures=\(failures)")
@@ -1198,6 +1245,25 @@ func runExtraSBX() {
     expect(classNames.contains("STStatusBarDataQuietModeEntry"), "archive has quietMode entry class for hidden focus icon")
     expect(classNames.contains("STStatusBarDataBluetoothEntry"), "archive has bluetooth entry class for hidden bluetooth icon")
 
+    // Carrier badge: non-empty badge alone creates the cellular entry and
+    // lands in the archive graph; empty badge keeps badgeString null.
+    var badgeConfig = SBXStatusConfig()
+    badgeConfig.carrierBadge = "5GA+"
+    badgeConfig.secondaryCarrierBadge = "SIM2"
+    expect(badgeConfig.hasAnyArchiveOverride, "badge-only config counts as archive override")
+    expectFalse(badgeConfig.hasAnyClassicOverride, "badge does not leak into classic struct override")
+    let badgeData = SBXStatusArchiveCore.data(from: badgeConfig)
+    expect(SBXStatusArchiveCore.validateArchiveBytes(badgeData) == nil, "badge archive preflight passes")
+    let badgeRoot = try? PropertyListSerialization.propertyList(
+        from: badgeData, options: [], format: nil
+    ) as? [String: Any]
+    let badgeObjects = badgeRoot?["$objects"] as? [Any] ?? []
+    let badgeStrings = Set(badgeObjects.compactMap { $0 as? String })
+    expect(badgeStrings.contains("5GA+") && badgeStrings.contains("SIM2"), "badge strings present in archive graph")
+    let badgeEntries = badgeObjects.compactMap { $0 as? [String: Any] }
+        .filter { $0["badgeString"] != nil }
+    expect(badgeEntries.count == 2, "primary and secondary cellular entries carry badgeString")
+
     var badMagic = archiveData
     badMagic[6] = UInt8(ascii: "1")
     expect(SBXStatusArchiveCore.validateArchiveBytes(badMagic) != nil, "mutated magic rejected by preflight")
@@ -1316,6 +1382,29 @@ func runExtraSBX() {
     _ = FXLayoutCore.update(&addOnlyLayout, bundle: bundleID, clip: layoutID, wasReplaced: false, hideOriginal: false)
     expect(FXLayoutCore.contains(bundleID, in: addOnlyLayout) && FXLayoutCore.contains(layoutID, in: addOnlyLayout),
            "hideOriginal=false keeps original and adds webclip")
+
+    // Badge-only archive rebuild preserves existing cellular fields.
+    do {
+        var first = SBXStatusConfig()
+        first.carrierOn = true
+        first.carrier = "CarrierA"
+        first.gsmOn = true
+        first.gsmBars = 2
+        first.networkTypeOn = true
+        first.cellularType = 6
+        let firstData = SBXStatusArchiveCore.data(from: first)
+        let existing = SBXStatusArchiveCore.existingCellular(from: firstData)
+        expect(existing["cellularEntry"]?.carrier == "CarrierA", "existing cellular carrier parsed")
+        expect(existing["cellularEntry"]?.bars == 2, "existing cellular bars parsed")
+        expect(existing["cellularEntry"]?.type == 6, "existing cellular type parsed")
+        var badgeOnly = SBXStatusConfig()
+        badgeOnly.carrierBadge = "5G"
+        let rebuilt = SBXStatusArchiveCore.data(from: badgeOnly, existingCellular: existing)
+        let reparsed = SBXStatusArchiveCore.existingCellular(from: rebuilt)
+        expect(reparsed["cellularEntry"]?.bars == 2, "badge-only rebuild keeps signal bars")
+        expect(reparsed["cellularEntry"]?.type == 6, "badge-only rebuild keeps network type")
+        expect(reparsed["cellularEntry"]?.carrier == "CarrierA", "badge-only rebuild keeps carrier")
+    }
 }
 
 // MARK: - Spec 10 extra tests: hlx
@@ -1641,6 +1730,27 @@ func runExtraHLX() {
     } catch {
         expect(false, "HLX meta Codable threw \(error)")
     }
+
+    // IconState cross-module freshness marker.
+    FXLayoutCore.recordIconStateWrite(writer: "sbx", at: Date(timeIntervalSince1970: 2000))
+    expect(
+        FXLayoutCore.snapshotPredatesOtherWrite(
+            snapshotDate: Date(timeIntervalSince1970: 1000), restoringWriter: "hlx"
+        ),
+        "older HLX snapshot predates SBX write"
+    )
+    expectFalse(
+        FXLayoutCore.snapshotPredatesOtherWrite(
+            snapshotDate: Date(timeIntervalSince1970: 3000), restoringWriter: "hlx"
+        ),
+        "newer HLX snapshot is fresh"
+    )
+    expectFalse(
+        FXLayoutCore.snapshotPredatesOtherWrite(
+            snapshotDate: Date(timeIntervalSince1970: 1000), restoringWriter: "sbx"
+        ),
+        "same-writer snapshot is not stale"
+    )
 }
 
 // MARK: - Spec 10 extra tests: kpz

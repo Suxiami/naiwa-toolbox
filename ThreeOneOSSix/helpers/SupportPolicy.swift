@@ -1,35 +1,5 @@
 import Foundation
 
-/// What a finished kernel-chain attempt actually proved.
-///
-/// `full` means the outside-sandbox write probe passed. `limited` means kernel
-/// R/W is established but the probe did not — the 3.2.6 fallback, which the
-/// 3.2.7 guard turned into a hard failure on devices such as iOS 17.5.1 whose
-/// .../Data/System directory is unreachable even after the escape.
-enum KernelChainVerdict: Equatable {
-    case full
-    case limited
-    case failed
-}
-
-enum KernelChainPolicy {
-    /// Pure: call only after `kexploit_opa334()` succeeded. Below iOS 26 the
-    /// kernel chain remains useful without a confirmed escape, so a failed
-    /// probe degrades to `limited` instead of `failed`.
-    static func verdict(
-        major: Int,
-        sandboxEscapeReturn: Int32,
-        reachable: Bool
-    ) -> KernelChainVerdict {
-        // The write-read-delete probe is the stronger evidence: when it passes
-        // the sandbox is demonstrably out of the way, even if sandbox_escape()
-        // returned -1 because its own trailing probe sampled at a bad moment.
-        if reachable { return .full }
-        if major < 26 { return .limited }
-        return .failed
-    }
-}
-
 enum ExploitRetryPolicy {
     /// A manual tap is an explicit retry: the old guard refused every tap
     /// after `.failed`, which made the orange banner's "tap to run" prompt
@@ -37,57 +7,9 @@ enum ExploitRetryPolicy {
     static func canStart(isRunning: Bool, isSuccess: Bool) -> Bool {
         !isRunning && !isSuccess
     }
-
-    /// Kernel chains additionally require a supported device and a clean
-    /// (non-dirty) kernel. After `g_kernel_corruption_started` fires, closing
-    /// sprayed sockets can panic the kernel, so a dirty run is never retried.
-    static func canStartKernelExploit(
-        isRunning: Bool,
-        isSuccess: Bool,
-        supported: Bool,
-        dirtyLockout: Bool
-    ) -> Bool {
-        !isRunning && !isSuccess && supported && !dirtyLockout
-    }
-
-    /// Pure dirty-kernel lockout check. Persisted across App relaunches with
-    /// `kern.boottime`: a reboot changes boottime and lifts the lock, whereas
-    /// merely force-quitting and relaunching the App leaves boottime unchanged.
-    static func shouldBlockRetryForDirtyKernel(
-        flag: Bool,
-        savedBootTime: TimeInterval,
-        currentBootTime: TimeInterval
-    ) -> Bool {
-        flag && savedBootTime > 0 &&
-            abs(savedBootTime - currentBootTime) < 1.0
-    }
-
-    /// Argument-order convenience overload for call sites that group boottimes first.
-    static func shouldBlockRetryForDirtyKernel(
-        savedBootTime: TimeInterval,
-        currentBootTime: TimeInterval,
-        flag: Bool
-    ) -> Bool {
-        shouldBlockRetryForDirtyKernel(
-            flag: flag,
-            savedBootTime: savedBootTime,
-            currentBootTime: currentBootTime
-        )
-    }
 }
 
 enum ExploitSupportPolicy {
-    static let verifiedIOS17Range = "17.0–17.7.x"
-    static let verifiedIOS18Range = "18.0–18.7.1"
-
-    /// The iOS 18 release that closed the kernel exploit window.
-    ///
-    /// Apple fixed CVE-2025-43510 and CVE-2025-43520 — the bugs this project's
-    /// kernel chain (DarkSword lineage) depends on — in iOS 18.7.2. Every
-    /// later 18.x build is therefore unsupported by design, not by an
-    /// oversight in the version table. Kept as a constant so the explanation
-    /// shown to users cannot drift from the boundary enforced above.
-    static let ios18KernelPatchedAt = "18.7.2"
     static let verifiedIOS26BadQueryRange = "26.0–26.6.1"
     static let verifiedIOS26WorseQueryRange = "26.7–26.7.3"
 
@@ -100,110 +22,6 @@ enum ExploitSupportPolicy {
     /// label. Rendering it inside `verifiedIOS27Range` would hide the fact
     /// that the boundary is a build number, not a version number.
     static let verifiedIOS27BuildGatedRange = "27.3 beta 1"
-
-    static func supportsKernelExploit(
-        major: Int,
-        minor: Int,
-        patch: Int,
-        isA10: Bool = false
-    ) -> Bool {
-        guard minor >= 0, patch >= 0 else { return false }
-
-        // A10 Fusion hangs inside the kernel chain on iOS 17. Refusing costs a
-        // device that otherwise looks supported one capability; running it
-        // costs a device-level hang that reboots the phone.
-        if isA10 && major == 17 { return false }
-
-        if major == 17 {
-            return minor <= 7
-        }
-
-        if major == 18 {
-            return minor < 7 || (minor == 7 && patch <= 1)
-        }
-
-        return false
-    }
-
-    /// Exact public release `(major, minor, patch, build)` combinations whose
-    /// XNU layout matches the offsets selected in `offsets.m`. Beta, unlisted
-    /// or out-of-branch builds fail closed before `offsets_init` writes any
-    /// kernel memory. Kept in sync with `kAllowedKernelBuilds` in offsets.m.
-    private static let kernelBuildAllowlist: [String: Set<String>] = [
-        "17.0.0": ["21A329", "21A331"],
-        "17.0.1": ["21A340"],
-        "17.0.2": ["21A351"],
-        "17.0.3": ["21A360"],
-        "17.1.0": ["21B74"],
-        "17.1.1": ["21B91"],
-        "17.1.2": ["21B101"],
-        "17.2.0": ["21C62"],
-        "17.2.1": ["21C66"],
-        "17.3.0": ["21D50"],
-        "17.3.1": ["21D61"],
-        "17.4.0": ["21E219"],
-        "17.4.1": ["21E236", "21E237"],
-        "17.5.0": ["21F79"],
-        "17.5.1": ["21F90"],
-        "17.6.0": ["21G80"],
-        "17.6.1": ["21G93", "21G101"],
-        "17.7.0": ["21H16"],
-        "17.7.1": ["21H216"],
-        "17.7.2": ["21H221"],
-        "18.0.0": ["22A3354"],
-        "18.0.1": ["22A3370"],
-        "18.1.0": ["22B83"],
-        "18.1.1": ["22B91"],
-        "18.2.0": ["22C152", "22C154"],
-        "18.2.1": ["22C161"],
-        "18.3.0": ["22D63"],
-        "18.3.1": ["22D72"],
-        "18.3.2": ["22D82"],
-        "18.4.0": ["22E240"],
-        "18.4.1": ["22E252"],
-        "18.5.0": ["22F76"],
-        "18.6.0": ["22G86"],
-        "18.6.1": ["22G90"],
-        "18.6.2": ["22G100"],
-        "18.7.0": ["22H20"],
-        "18.7.1": ["22H31"]
-    ]
-
-    static func isKernelBuildAllowed(
-        build: String,
-        major: Int,
-        minor: Int,
-        patch: Int
-    ) -> Bool {
-        guard !build.isEmpty,
-              supportsKernelExploit(major: major, minor: minor, patch: patch) else {
-            return false
-        }
-        return kernelBuildAllowlist["\(major).\(minor).\(patch)"]?.contains(build) ?? false
-    }
-
-    /// Positive `hw.cpufamily` allowlist matching the SoC-specific branches in
-    /// `offsets.m` (A12–A18, M1–M4, and A10 on iOS 18 only). Unknown families
-    /// never fall back to the A12 baseline offsets.
-    static func isKernelSoCFamilyAllowed(_ cpufamily: UInt32, major: Int) -> Bool {
-        switch cpufamily {
-        case 0x07d34b9f, // CPUFAMILY_ARM_VORTEX_TEMPEST (A12)
-             0x462504d2, // CPUFAMILY_ARM_LIGHTNING_THUNDER (A13)
-             0x1b588bb3, // CPUFAMILY_ARM_FIRESTORM_ICESTORM (A14/M1)
-             0xda33d83d, // CPUFAMILY_ARM_BLIZZARD_AVALANCHE (A15/M2)
-             0x8765edea, // CPUFAMILY_ARM_EVEREST_SAWTOOTH (A16)
-             0x2876f5b5, // CPUFAMILY_ARM_COLL (A17)
-             0x204526d0, // CPUFAMILY_ARM_TUPAI (A18)
-             0x75d4acb9, // CPUFAMILY_ARM_TAHITI (A18 Pro)
-             0xfa33415e, // CPUFAMILY_ARM_IBIZA (M3)
-             0x6f5129ac: // CPUFAMILY_ARM_DONAN (M4)
-            return major == 17 || major == 18
-        case 0x67ceee93: // CPUFAMILY_ARM_HURRICANE (A10; iOS 17 hangs)
-            return major == 18
-        default:
-            return false
-        }
-    }
 
     /// bad_query still works on the builds it was verified for; it is kept as
     /// the primary backend there because it also reaches System Data.
@@ -338,40 +156,12 @@ enum ExploitSupportPolicy {
         return false
     }
 
-    /// True for iOS 18 builds at or past the patch that closed the kernel
-    /// exploit window (18.7.2+). Those are unsupported permanently, so the UI
-    /// explains the reason instead of showing a bare "unsupported".
-    static func isIOS18KernelPatched(major: Int, minor: Int, patch: Int) -> Bool {
-        guard major == 18 else { return false }
-        if minor > 7 { return true }
-        return minor == 7 && patch >= 2
-    }
-
-    /// Every supported combination is enumerated explicitly by the three
-    /// probes above. A fourth "experimental tier" used to short-circuit here
-    /// but always returned false, which made it read as a live escape hatch
-    /// while being dead code. Anything not listed is unsupported, full stop.
-    /// Whether this launch needs the user to press Unlock before container
-    /// access exists.
-    ///
-    /// Only the kernel backend qualifies. `bad_query` and `worse_query` obtain
-    /// access from system APIs and are effectively always on, so a banner there
-    /// would ask the user to confirm a step that does nothing. Pure so the rule
-    /// can be tested without a device.
-    static func requiresExplicitUnlock(isKernelBackend: Bool, hasAccess: Bool) -> Bool {
-        isKernelBackend && !hasAccess
-    }
-
     static func isSupported(
         major: Int,
         minor: Int,
         patch: Int,
-        build: String,
-        isA10: Bool = false
+        build: String
     ) -> Bool {
-        if supportsKernelExploit(major: major, minor: minor, patch: patch, isA10: isA10) {
-            return true
-        }
         if supportsBadQuery(major: major, minor: minor, patch: patch) { return true }
         if supportsWorseQuery(major: major, minor: minor, patch: patch, build: build) { return true }
         if supportsHotD0g(major: major, minor: minor, patch: patch, build: build) { return true }
@@ -395,30 +185,12 @@ enum RejectionReason {
         minor: Int,
         patch: Int,
         build: String,
-        osVersion: String,
-        isA10: Bool = false
+        osVersion: String
     ) -> Reason? {
         let supported = ExploitSupportPolicy.isSupported(
-            major: major, minor: minor, patch: patch, build: build, isA10: isA10
+            major: major, minor: minor, patch: patch, build: build
         )
         if supported { return nil }
-
-        // A10 + iOS 17 is refused by chip, not by OS version. Without its own
-        // branch the user would read "unsupported: iOS 17.7.9 (21H…)" — which
-        // implies the OS is too new when the OS is in fact supported on every
-        // other chip. The action is different too: stay put, don't update.
-        if isA10 && major == 17 {
-            return Reason(key: "status.unsupported_a10_ios17", arguments: [])
-        }
-
-        // iOS 18.7.2+ has a permanent, explainable cause: Apple patched the
-        // kernel bugs this project depends on, so no future build of 3106 can
-        // support them. A bare version string would leave the user with
-        // nothing to act on.
-        if ExploitSupportPolicy.isIOS18KernelPatched(major: major, minor: minor, patch: patch) {
-            return Reason(key: "status.unsupported_ios18_patched",
-                          arguments: [ExploitSupportPolicy.ios18KernelPatchedAt])
-        }
 
         // 27.3 is build-gated: worse_query was patched mid-cycle (beta 1 is
         // the only worse_query build) and hotd0g covers the RC build, so the

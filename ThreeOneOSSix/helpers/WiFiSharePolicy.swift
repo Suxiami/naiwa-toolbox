@@ -117,7 +117,11 @@ enum WiFiSharePolicy {
     /// `..` is rejected outright rather than resolved: resolving then comparing
     /// prefixes is the classic TOCTOU shape, and no legitimate request needs a
     /// traversal segment.
-    static func containedPath(_ requested: String, within root: URL) -> URL? {
+    static func containedPath(
+        _ requested: String,
+        within root: URL,
+        allowRoot: Bool = false
+    ) -> URL? {
         let decoded = requested.removingPercentEncoding ?? requested
         guard !decoded.contains("..") else { return nil }
         guard !decoded.contains("\0") else { return nil }
@@ -130,6 +134,11 @@ enum WiFiSharePolicy {
         guard candidatePath == rootPath || candidatePath.hasPrefix(rootPath + "/") else {
             return nil
         }
+        // Upload/download must name an entry inside the root: path=/ used
+        // to resolve to the root itself, and the upload code then derived
+        // the destination from the root's parent directory (escape).
+        // Only whole-folder zip may address the root.
+        guard allowRoot || candidatePath != rootPath else { return nil }
         // Also contain after following symlinks: a link inside the shared root
         // must not expose a file or destination folder outside that root.
         let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL.path
@@ -187,6 +196,10 @@ enum WiFiSharePolicy {
     /// Directory archives are capped: a LAN transfer of multi-GB data through a
     /// phone's memory is not something this server should attempt.
     static let maximumZipBytes = 2 * 1024 * 1024 * 1024
+
+    /// Single-upload cap, matching the zip cap. Declared Content-Length
+    /// above this is refused before any file is created.
+    static let maximumUploadBytes = 2 * 1024 * 1024 * 1024
 
     /// Upload chunk size. The body is streamed to a `.part` file rather than
     /// buffered, so this is an I/O granularity, not a memory bound.

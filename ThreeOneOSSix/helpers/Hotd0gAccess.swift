@@ -118,7 +118,6 @@ enum Hotd0gAccess {
     /// Returned when VoiceShortcuts XPC is interrupted/invalidated (4097);
     /// outside GrantRetry's -1...-13 range to never collide with token codes.
     static let xpcInterruptedCode: Int64 = -4097
-    private static var xpcCooldownUntil: Date? = nil
 
     private struct Entry {
         let handle: Int64
@@ -160,18 +159,13 @@ enum Hotd0gAccess {
     /// tracked real handles, root category and last failure stage/error.
     /// True when XPC is currently interrupted or inside the cooldown window.
     static func isXPCInterruptedActive() -> Bool {
-        if hd_xpc_interrupted() { return true }
-        lock.lock()
-        defer { lock.unlock() }
-        if let until = xpcCooldownUntil, until.timeIntervalSinceNow > 0 { return true }
-        return false
+        // Cooldown lives in the shim, shared with the CarrierFX adapter.
+        hd_xpc_interrupted() || hd_xpc_cooldown_active()
     }
 
     /// Explicit user-triggered recovery: clear cooldown and reset connection.
     static func resetConnectionForManualRetry() {
-        lock.lock()
-        xpcCooldownUntil = nil
-        lock.unlock()
+        hd_clear_xpc_cooldown()
         hd_reset_connection()
     }
 
@@ -218,10 +212,19 @@ enum Hotd0gAccess {
             lock.unlock()
             return true
         }
+        // Respect the shared 4097 cooldown: a background status probe must
+        // not hammer siriactionsd or clear the cooldown other callers are
+        // backing off from. Only explicit manual retry clears it
+        // (resetConnectionForManualRetry).
+        if hd_xpc_cooldown_active() {
+            lock.lock()
+            lastFailureSummary = "xpc-interrupted cooldown"
+            lock.unlock()
+            return false
+        }
         let result = connectInternal()
         lock.lock()
         connected = result.ok
-        if result.ok { xpcCooldownUntil = nil }
         if !result.ok { lastFailureSummary = result.detail }
         lock.unlock()
         if result.ok {
@@ -267,7 +270,7 @@ enum Hotd0gAccess {
             return -3
         }
 
-        if let until = xpcCooldownUntil, until.timeIntervalSinceNow > 0 {
+        if hd_xpc_cooldown_active() {
             lastFailureSummary = "xpc-interrupted cooldown"
             log("hotd0g: grant short-circuited during XPC interruption cooldown")
             return xpcInterruptedCode
@@ -338,7 +341,7 @@ enum Hotd0gAccess {
 
         for route in routes {
             if hd_xpc_interrupted() {
-                xpcCooldownUntil = Date().addingTimeInterval(20)
+                hd_note_xpc_interrupted()
                 lastFailureSummary = "xpc-interrupted: fast-fail before \(route.name)"
                 connected = false
                 return (handle: nil, handleValue: -1, code: xpcInterruptedCode, summary: lastFailureSummary)
@@ -349,7 +352,7 @@ enum Hotd0gAccess {
             if xpcFlag || errProbe.contains("4097") || (hd_xpc_interrupted() && errProbe.contains("interrupted")) {
                 let h = int64Value(r["handle"], fallback: -1)
                 if h >= 0 { releaseRealHandle(h) }
-                xpcCooldownUntil = Date().addingTimeInterval(20)
+                hd_note_xpc_interrupted()
                 lastFailureSummary = "xpc-interrupted at \(route.name): \(shortSummary(errProbe))"
                 connected = false
                 log("hotd0g: \(lastFailureSummary)")

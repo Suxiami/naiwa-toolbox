@@ -267,5 +267,36 @@ func runExtraMigrationTests() {
         MigrationAppRunGuard.probeOverrideForTesting = nil
     }
 
+    // Audit hardening round 2: missing source mapping root aborts scan
+    // (never silently skipped, which would let replace sweep delete target).
+    do {
+        let srcC = base.appendingPathComponent("missing-src")
+        try! fm.createDirectory(at: srcC, withIntermediateDirectories: true)
+        do {
+            _ = try MigrationTreeScanner.scan(
+                containerPath: srcC.path,
+                mappings: [MigrationMapping(sourceRelativePath: "Documents")])
+            expect(false, "scan with vanished source root must throw")
+        } catch {
+            expect(true, "scan with vanished source root throws")
+        }
+    }
+
+    // Same-app / same-container prepare is refused at the engine boundary.
+    do {
+        let srcC = base.appendingPathComponent("self-src")
+        try! fm.createDirectory(at: srcC.appendingPathComponent("Documents"),
+                                withIntermediateDirectories: true)
+        let app = InstalledApp(bundleID: "com.self.app", name: "s",
+                               containerPath: srcC.path, version: "1", icon: nil)
+        let err = extraRunBlocking {
+            _ = try await MigrationEngine().prepare(
+                source: app, target: app,
+                mappings: [MigrationMapping(sourceRelativePath: "Documents")],
+                mode: .replace, preSnapshotTarget: false)
+        }
+        expect(err != nil, "self-migration prepare is refused")
+    }
+
     print("MIGRATION_EXTRA_END extraFailures=\(failures - startFailures)")
 }

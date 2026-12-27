@@ -24,36 +24,31 @@ enum PFXRadioCore {
         (dict[airDropDiscoverableKey] as? String) == airDropEveryoneMode
     }
 
-    /// Builds AirDrop patch matching Facet `AirDropModel.apply()`:
+    /// Builds AirDrop patch:
     /// - ON: `OverrideTimeLimitEveryoneMode = true` (Bool), optionally
     ///   `DiscoverableMode = "Everyone"` (String).
-    /// - OFF: restores original baseline value for each owned key if present,
-    ///   otherwise removes (`nil`) so the clean default returns.
+    /// - OFF: removes both owned keys so the system default (time-limited
+    ///   Everyone / contacts-only discoverability) returns. The baseline
+    ///   must NOT be written back here: callers pass the current disk dict,
+    ///   so restoring baseline values would re-write `true`/`"Everyone"`
+    ///   and make permanent-Everyone impossible to switch off. Restoring
+    ///   pre-existing original values is the snapshot-restore path's job.
     static func airDropChanges(
         unlimitedEveryone: Bool,
         setEveryoneNow: Bool,
         baseline: [String: Any]
     ) -> [String: Any?] {
+        _ = baseline
         var changes: [String: Any?] = [:]
         if unlimitedEveryone {
             changes.updateValue(true, forKey: airDropOverrideKey)
-            if setEveryoneNow {
-                changes.updateValue(airDropEveryoneMode, forKey: airDropDiscoverableKey)
-            } else {
-                if let original = baseline[airDropDiscoverableKey] {
-                    changes.updateValue(original, forKey: airDropDiscoverableKey)
-                } else {
-                    changes.updateValue(nil, forKey: airDropDiscoverableKey)
-                }
-            }
+            changes.updateValue(
+                setEveryoneNow ? airDropEveryoneMode : nil,
+                forKey: airDropDiscoverableKey
+            )
         } else {
-            for key in [airDropOverrideKey, airDropDiscoverableKey] {
-                if let original = baseline[key] {
-                    changes.updateValue(original, forKey: key)
-                } else {
-                    changes.updateValue(nil, forKey: key)
-                }
-            }
+            changes.updateValue(nil, forKey: airDropOverrideKey)
+            changes.updateValue(nil, forKey: airDropDiscoverableKey)
         }
         return changes
     }

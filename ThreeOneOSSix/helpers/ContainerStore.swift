@@ -100,6 +100,15 @@ enum ContainerStore {
         return (st.st_mode & S_IFMT) == S_IFDIR
     }
 
+    /// Public binding check for callers holding an InstalledApp struct:
+    /// refuses when the container's own identifier tag/metadata explicitly
+    /// names a different bundle ID (A's data must never be labeled/restored
+    /// as B's). Unreadable tag+metadata (iOS 27.2+) passes, matching the
+    /// resolver's pairing evidence.
+    static func containerMatchesBundle(path: String, bundleID: String) -> Bool {
+        isVerifiedContainerCandidate(path, bundleID: bundleID)
+    }
+
     /// Validates a candidate container on disk and refuses when its own
     /// identifier tag/metadata explicitly names a different bundle ID.
     private static func isVerifiedContainerCandidate(_ rawPath: String,
@@ -199,8 +208,7 @@ enum ContainerStore {
     }
 
     static func resolveAppContainerPathByMetadataScan(bundleID: String) -> String? {
-        // iOS < 26: kernel R/W is enough, no need to require full sandbox escape
-        if KernelExploit.requiresSandboxEscape, !KernelExploit.hasSandboxAccess() {
+        if !AccessActivation.hasSandboxAccess() {
             log("patch: metadata scan skipped — sandbox access not active")
             return nil
         }

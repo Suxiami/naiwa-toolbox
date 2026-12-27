@@ -18,6 +18,7 @@ struct PFXSystemTweaksView: View {
                 "springboard": "pfx.sys.group.springboard"
             ],
             ownedKeys: PFXSystemTweaksCore.allOwnedKeys,
+            snapshotScope: "systemTweaks",
             effectNoticeKey: "pfx.sys.effect_notice",
             riskNoticeKey: "pfx.sys.risk_notice",
             restoreSuccessKey: "pfx.restore_done_respring",

@@ -349,7 +349,7 @@ final class WiFiShareConnection {
 
     private func handleZip(query: String) {
         guard let raw = WiFiSharePolicy.queryParameter("path", in: query),
-              let url = WiFiSharePolicy.containedPath(raw, within: rootURL) else {
+              let url = WiFiSharePolicy.containedPath(raw, within: rootURL, allowRoot: true) else {
             respond(status: 403, text: "Path outside the transfer folder")
             return
         }
@@ -417,6 +417,10 @@ final class WiFiShareConnection {
             respond(status: 400, text: "Content-Length required")
             return
         }
+        guard length <= WiFiSharePolicy.maximumUploadBytes else {
+            respond(status: 413, text: "Upload exceeds 2 GB limit")
+            return
+        }
 
         try? FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
@@ -455,6 +459,13 @@ final class WiFiShareConnection {
     private func continueUpload() {
         guard let handle = uploadHandle else { return }
         if !buffer.isEmpty {
+            // Never write past the declared (and capped) length: a client
+            // sending more than Content-Length must not grow the file
+            // beyond the cap through the already-buffered head bytes.
+            if let remaining = uploadRemaining, buffer.count > remaining {
+                abortUpload(status: 413, text: "Upload exceeds declared length")
+                return
+            }
             let chunk = buffer
             buffer.removeAll(keepingCapacity: true)
             do {

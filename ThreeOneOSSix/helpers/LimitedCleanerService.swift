@@ -533,6 +533,14 @@ enum LimitedCleanerService {
                     summary.failedItemCount += 1
                 }
             case S_IFDIR:
+                // AdLock-locked directories are 0555 (+ sentinel). A
+                // read-only directory is never hollowed out by the cleaner,
+                // even if its sentinel was removed by another tool.
+                guard (information.st_mode & 0o222) != 0 else {
+                    summary.skippedProtectedItemCount += 1
+                    log("cleaner: skipped read-only directory \(childPath)")
+                    return
+                }
                 guard !AdLockSentinel.containsLockedDirectory(inSubtree: childPath) else {
                     summary.skippedProtectedItemCount += 1
                     log("cleaner: skipped ad-locked subtree \(childPath)")
@@ -576,6 +584,12 @@ enum LimitedCleanerService {
                     summary.removedItemCount += 1
                 }
             case S_IFREG:
+                // AdLock file locks are 0444; the cleaner must honor them
+                // instead of unlinking through the writable parent.
+                guard (information.st_mode & 0o222) != 0 else {
+                    summary.skippedProtectedItemCount += 1
+                    return
+                }
                 if name.withCString({ unlinkat(directoryDescriptor, $0, 0) }) == 0 {
                     summary.removedItemCount += 1
                 } else {

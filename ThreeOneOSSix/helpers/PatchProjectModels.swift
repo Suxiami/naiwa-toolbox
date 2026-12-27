@@ -245,6 +245,8 @@ enum PatchPackageLimits {
     static let maximumPathBytes = 4_096
     static let maximumAuthorBytes = 160
     static let maximumPasswordBytes = 1_024
+    /// Hard cap for remotely imported patch packages (deep link / source).
+    static let maximumPackageBytes = 256 * 1_024 * 1_024
     static let minimumKDFIterations = 100_000
     static let defaultKDFIterations = 250_000
     static let maximumKDFIterations = 1_000_000

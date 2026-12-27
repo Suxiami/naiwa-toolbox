@@ -121,6 +121,14 @@ final class HLXHomeOrganizerModel: ObservableObject {
         isWorking = false
     }
 
+    func snapshotMayEraseIconThemeChanges(id: UUID) -> Bool {
+        store.snapshotMayEraseIconThemeChanges(id: id)
+    }
+
+    func factoryOriginalMayEraseIconThemeChanges() -> Bool {
+        store.factoryOriginalMayEraseIconThemeChanges()
+    }
+
     func restoreFactoryOriginal(language: AppLanguage) async {
         await runWork(successMessage: "hlx.success.factory", language: language) { store in
             try store.restoreFactoryOriginal()
@@ -438,9 +446,12 @@ public struct HLXHomeOrganizerView: View {
                 secondaryButton: .cancel(Text(language.text("hlx.action.cancel")))
             )
         case .restore(let meta, let removedCount):
-            let message = removeUninstalled
+            var message = removeUninstalled
                 ? language.text("hlx.confirm.restore.removal", String(removedCount))
                 : language.text("hlx.confirm.restore.plain")
+            if model.snapshotMayEraseIconThemeChanges(id: meta.id) {
+                message += "\n" + language.text("hlx.confirm.restore.stale_warning")
+            }
             return Alert(
                 title: Text(meta.name),
                 message: Text(message),
@@ -463,7 +474,12 @@ public struct HLXHomeOrganizerView: View {
         case .factory:
             return Alert(
                 title: Text(language.text("hlx.confirm.factory.title")),
-                message: Text(language.text("hlx.confirm.factory.message")),
+                message: Text(
+                    language.text("hlx.confirm.factory.message")
+                        + (model.factoryOriginalMayEraseIconThemeChanges()
+                            ? "\n" + language.text("hlx.confirm.restore.stale_warning")
+                            : "")
+                ),
                 primaryButton: .destructive(Text(language.text("hlx.factory.button"))) {
                     Task { await model.restoreFactoryOriginal(language: language) }
                 },

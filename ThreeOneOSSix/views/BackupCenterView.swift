@@ -13,11 +13,13 @@ struct BackupCenterView: View {
     private enum PendingAction: Identifiable {
         case restore(BackupRecord)
         case delete(BackupRecord)
+        case recoverPending(Int)
 
         var id: String {
             switch self {
             case .restore(let record): return "restore-\(record.id.uuidString)"
             case .delete(let record): return "delete-\(record.id.uuidString)"
+            case .recoverPending(let count): return "recover-pending-\(count)"
             }
         }
     }
@@ -50,7 +52,8 @@ struct BackupCenterView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Button {
-                            recoverPending()
+                            confirmationAction = .recoverPending(pending.count)
+                            showConfirmation = true
                         } label: {
                             Label(
                                 language.text("backup.recover_pending"),
@@ -187,6 +190,10 @@ struct BackupCenterView: View {
                 Button(language.text("backup.delete"), role: .destructive) {
                     delete(record)
                 }
+            case .recoverPending:
+                Button(language.text("backup.recover_pending")) {
+                    recoverPending()
+                }
             }
             Button(language.text("common.cancel"), role: .cancel) {}
         } message: { action in
@@ -195,6 +202,8 @@ struct BackupCenterView: View {
                 Text(language.text("backup.restore_message", record.fileName))
             case .delete(let record):
                 Text(language.text("backup.delete_message", record.fileName))
+            case .recoverPending(let count):
+                Text(language.text("journal.confirm_message", Int64(count)))
             }
         }
         .alert(item: $alert) { value in
@@ -217,6 +226,7 @@ struct BackupCenterView: View {
         switch confirmationAction {
         case .restore: return language.text("backup.restore_title")
         case .delete: return language.text("backup.delete_title")
+        case .recoverPending: return language.text("backup.pending_title")
         case .none: return language.text("backup.title")
         }
     }

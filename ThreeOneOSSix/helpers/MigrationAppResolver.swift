@@ -50,6 +50,9 @@ enum MigrationAppResolver {
     /// (prepare, validate, run); releasing mid-task makes every subsequent
     /// container read EPERM on device.
     static func resolve(sourceBundleID: String, targetBundleID: String) throws -> ResolvedPair {
+        guard sourceBundleID != targetBundleID else {
+            throw EngineError.containerUnavailable("source and target are the same app")
+        }
         guard let sourcePath = ContainerStore.resolveAppContainerPath(bundleID: sourceBundleID)
             ?? ContainerStore.resolveAppContainerPathByMetadataScan(bundleID: sourceBundleID) else {
             throw EngineError.containerUnavailable("source: \(sourceBundleID)")
@@ -70,6 +73,10 @@ enum MigrationAppResolver {
 
         let canonicalSource = MigrationPathMath.canonicalContainerPath(sourcePath)
         let canonicalTarget = MigrationPathMath.canonicalContainerPath(targetPath)
+        guard canonicalSource != canonicalTarget else {
+            for grant in grants where grant >= 0 { SandboxAccess.release(grant) }
+            throw EngineError.containerUnavailable("source and target resolved to the same container")
+        }
         return ResolvedPair(sourceBundleID: sourceBundleID, targetBundleID: targetBundleID,
                             sourcePath: canonicalSource, targetPath: canonicalTarget,
                             grants: grants)

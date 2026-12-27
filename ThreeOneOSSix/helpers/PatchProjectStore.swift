@@ -201,6 +201,15 @@ final class PatchProjectStore: ObservableObject {
                       PatchImportRoute.validatedRemoteURL(finalURL) != nil else {
                     throw PatchPackageError.remoteImportFailed
                 }
+                if response.expectedContentLength > Int64(PatchPackageLimits.maximumPackageBytes) {
+                    throw PatchPackageError.remoteImportFailed
+                }
+                let downloadedSize = try temporaryURL.resourceValues(
+                    forKeys: [.fileSizeKey]
+                ).fileSize ?? 0
+                guard downloadedSize <= PatchPackageLimits.maximumPackageBytes else {
+                    throw PatchPackageError.remoteImportFailed
+                }
 
                 let data = try PatchProjectLibrary.readPackage(at: temporaryURL)
                 let summary = try PatchPackageCodec.inspect(data)

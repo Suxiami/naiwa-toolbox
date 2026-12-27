@@ -101,6 +101,7 @@
 		3106HD01 /* Hotd0gShim.m in Sources */ = {isa = PBXBuildFile; fileRef = 3106HD02; };
 		3106HD11 /* Hotd0gAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106HD12; };
 		3106W201 /* SandboxAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106W033; };
+		3106AA01 /* AccessActivation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106AA02; };
 		3106W901 /* SandboxDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106W903; };
 		3106W905 /* GrantRetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106W907; };
 		3106W909 /* SandboxDiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106W911; };
@@ -109,18 +110,11 @@
 		3106W925 /* IOSurfaceUAFRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106W926; };
 		3106W931 /* IOKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3106W930; };
 		3105A210 /* mcm_bridge.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105A030; };
-		3105A220 /* kexploit_opa334.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105A080; };
-		3105A221 /* offsets.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105A081; };
-		3105A222 /* krw.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105A082; };
-		3105A223 /* kutils.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105A083; };
-		3105A224 /* vnode.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105A084; };
-		3105A225 /* sandbox_escape.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105A085; };
 		3106C0D3 /* MGImageReader.m in Sources */ = {isa = PBXBuildFile; fileRef = 3106C0D2; };
 		3106C0D5 /* MGCacheLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106C0D4; };
 		3105A226 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105A098; };
 		3105A227 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105A099; };
 		3105A235 /* AppIconHelper.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105A106; };
-		3105A208 /* KernelExploit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105A202; };
 		3105J200 /* AntiDetection.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105J201; };
 		3105J204 /* DisplayIdentity.m in Sources */ = {isa = PBXBuildFile; fileRef = 3105J203; };
 		3105J206 /* DisplayIdentityAttribution.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105J205; };
@@ -144,15 +138,12 @@
 		3106AD17 /* AdCacheBlockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106AD07; };
 		3106AD18 /* AdLockSupportViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106AD08; };
 		3105D245 /* DeviceCPU.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105D145; };
-		3105D246 /* JailbreakDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105D146; };
 		3105D247 /* RegionKeyPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105D147; };
 		3105D248 /* RegionTargets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105D148; };
 		3105D249 /* WiFiSharePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105D149; };
 		3105D24A /* WiFiShareServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105D14A; };
 		3105D24B /* WiFiShareConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105D14B; };
 		3105D24C /* WiFiShareView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105D14C; };
-		3105D24D /* UnlockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105D14D; };
-		3105D24E /* UnlockBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105D14E; };
 		3106Q101 /* LaunchServicesStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106Q100; };
 		3105B214 /* PatchProjectModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105B114; };
 		3105B215 /* PatchPackageCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105B115; };
@@ -276,6 +267,20 @@
 		3105A234 /* AppDataBrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3105A105; };
 		3105A228 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 3105A120; };
 		3105A211 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3105A031; };
+		3106CF51 /* CarrierSwitchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106CF11; };
+		3106CF52 /* CarrierSwitchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106CF12; };
+		3106CF53 /* CarrierBackupViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106CF13; };
+		3106CF54 /* CarrierDiagnosticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106CF14; };
+		3106CF55 /* CarrierOperationSummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106CF15; };
+		3106CF56 /* CarrierTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106CF16; };
+		3106CF57 /* CarrierEngine.m in Sources */ = {isa = PBXBuildFile; fileRef = 3106CF17; };
+		3106CF58 /* CarrierTelephony.m in Sources */ = {isa = PBXBuildFile; fileRef = 3106CF18; };
+		3106CF59 /* CarrierAccessAdapter.m in Sources */ = {isa = PBXBuildFile; fileRef = 3106CF19; };
+		3106CF91 /* CoreTelephony.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3106CF90; };
+		3106CE51 /* CellularProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106CE11; };
+		3106CE52 /* CellularView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106CE12; };
+		3106CE53 /* QciLogSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3106CE13; };
+		3106CE54 /* CellularProbeShim.m in Sources */ = {isa = PBXBuildFile; fileRef = 3106CE14; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -380,6 +385,7 @@
 		3106HD12 /* Hotd0gAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Hotd0gAccess.swift; sourceTree = "<group>"; };
 		3106W032 /* ThreeOneOSSix.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ThreeOneOSSix.entitlements; sourceTree = "<group>"; };
 		3106W033 /* SandboxAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SandboxAccess.swift; sourceTree = "<group>"; };
+		3106AA02 /* AccessActivation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessActivation.swift; sourceTree = "<group>"; };
 		3106W903 /* SandboxDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SandboxDiagnostics.swift; sourceTree = "<group>"; };
 		3106W921 /* iosurface_uaf_probe.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = iosurface_uaf_probe.c; sourceTree = "<group>"; };
 		3106W922 /* iosurface_uaf_probe.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = iosurface_uaf_probe.h; sourceTree = "<group>"; };
@@ -390,30 +396,15 @@
 		3105A041 /* mcm_bridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = mcm_bridge.h; sourceTree = "<group>"; };
 		3105A050 /* ThreeOneOSSix-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "ThreeOneOSSix-Bridging-Header.h"; sourceTree = "<group>"; };
 		3105A060 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		3105A080 /* kexploit_opa334.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = kexploit_opa334.m; sourceTree = "<group>"; };
-		3105A081 /* offsets.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = offsets.m; sourceTree = "<group>"; };
-		3105A082 /* krw.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = krw.m; sourceTree = "<group>"; };
-		3105A083 /* kutils.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = kutils.m; sourceTree = "<group>"; };
-		3105A084 /* vnode.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = vnode.m; sourceTree = "<group>"; };
-		3105A085 /* sandbox_escape.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = sandbox_escape.m; sourceTree = "<group>"; };
 		3106C0D1 /* MGImageReader.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MGImageReader.h; sourceTree = "<group>"; };
 		3106C0D2 /* MGImageReader.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MGImageReader.m; sourceTree = "<group>"; };
 		3106C0D4 /* MGCacheLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MGCacheLayout.swift; sourceTree = "<group>"; };
-		3105A090 /* kexploit_opa334.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = kexploit_opa334.h; sourceTree = "<group>"; };
-		3105A091 /* offsets.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = offsets.h; sourceTree = "<group>"; };
-		3105A092 /* krw.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = krw.h; sourceTree = "<group>"; };
-		3105A093 /* kutils.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = kutils.h; sourceTree = "<group>"; };
-		3105A094 /* vnode.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = vnode.h; sourceTree = "<group>"; };
-		3105A095 /* sandbox_escape.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = sandbox_escape.h; sourceTree = "<group>"; };
-		3105A096 /* machine_info.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = machine_info.h; sourceTree = "<group>"; };
-		3105A097 /* xpaci.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = xpaci.h; sourceTree = "<group>"; };
 		3105A098 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		3105A099 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
 		3105A104 /* ContainerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContainerStore.swift; sourceTree = "<group>"; };
 		3105A105 /* AppDataBrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDataBrowserView.swift; sourceTree = "<group>"; };
 		3105A106 /* AppIconHelper.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AppIconHelper.m; sourceTree = "<group>"; };
 		3105A107 /* AppIconHelper.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppIconHelper.h; sourceTree = "<group>"; };
-		3105A202 /* KernelExploit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KernelExploit.swift; sourceTree = "<group>"; };
 		3105J201 /* AntiDetection.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = AntiDetection.m; sourceTree = "<group>"; };
 		3105J202 /* DisplayIdentity.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DisplayIdentity.h; sourceTree = "<group>"; };
 		3105J203 /* DisplayIdentity.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = DisplayIdentity.m; sourceTree = "<group>"; };
@@ -438,15 +429,12 @@
 		3106AD07 /* AdCacheBlockerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdCacheBlockerView.swift; sourceTree = "<group>"; };
 		3106AD08 /* AdLockSupportViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdLockSupportViews.swift; sourceTree = "<group>"; };
 		3105D145 /* DeviceCPU.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceCPU.swift; sourceTree = "<group>"; };
-		3105D146 /* JailbreakDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JailbreakDetector.swift; sourceTree = "<group>"; };
 		3105D147 /* RegionKeyPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegionKeyPolicy.swift; sourceTree = "<group>"; };
 		3105D148 /* RegionTargets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegionTargets.swift; sourceTree = "<group>"; };
 		3105D149 /* WiFiSharePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiSharePolicy.swift; sourceTree = "<group>"; };
 		3105D14A /* WiFiShareServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiShareServer.swift; sourceTree = "<group>"; };
 		3105D14B /* WiFiShareConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiShareConnection.swift; sourceTree = "<group>"; };
 		3105D14C /* WiFiShareView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiShareView.swift; sourceTree = "<group>"; };
-		3105D14D /* UnlockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnlockView.swift; sourceTree = "<group>"; };
-		3105D14E /* UnlockBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnlockBanner.swift; sourceTree = "<group>"; };
 		3106Q100 /* LaunchServicesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchServicesStore.swift; sourceTree = "<group>"; };
 		3105B114 /* PatchProjectModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchProjectModels.swift; sourceTree = "<group>"; };
 		3105B115 /* PatchPackageCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchPackageCodec.swift; sourceTree = "<group>"; };
@@ -572,6 +560,39 @@
 		3106S101 /* HexViewerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HexViewerView.swift; sourceTree = "<group>"; };
 		3106S102 /* PlistEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlistEditorView.swift; sourceTree = "<group>"; };
 		3106S103 /* FileInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileInfoView.swift; sourceTree = "<group>"; };
+		3106CF11 /* CarrierSwitchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarrierSwitchModel.swift; sourceTree = "<group>"; };
+		3106CF12 /* CarrierSwitchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarrierSwitchView.swift; sourceTree = "<group>"; };
+		3106CF13 /* CarrierBackupViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarrierBackupViews.swift; sourceTree = "<group>"; };
+		3106CF14 /* CarrierDiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarrierDiagnosticsView.swift; sourceTree = "<group>"; };
+		3106CF15 /* CarrierOperationSummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarrierOperationSummaryView.swift; sourceTree = "<group>"; };
+		3106CF16 /* CarrierTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarrierTheme.swift; sourceTree = "<group>"; };
+		3106CF17 /* CarrierEngine.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CarrierEngine.m; sourceTree = "<group>"; };
+		3106CF18 /* CarrierTelephony.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CarrierTelephony.m; sourceTree = "<group>"; };
+		3106CF19 /* CarrierAccessAdapter.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CarrierAccessAdapter.m; sourceTree = "<group>"; };
+		3106CF20 /* CarrierEngine.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CarrierEngine.h; sourceTree = "<group>"; };
+		3106CF21 /* WQAccess.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQAccess.h; sourceTree = "<group>"; };
+		3106CF22 /* WQHotdog.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQHotdog.h; sourceTree = "<group>"; };
+		3106CF23 /* WQAccessSafety.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = WQAccessSafety.h; sourceTree = "<group>"; };
+		3106CF90 /* CoreTelephony.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreTelephony.framework; path = System/Library/Frameworks/CoreTelephony.framework; sourceTree = SDKROOT; };
+		3106CE11 /* CellularProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellularProbe.swift; sourceTree = "<group>"; };
+		3106CE12 /* CellularView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellularView.swift; sourceTree = "<group>"; };
+		3106CE13 /* QciLogSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QciLogSearch.swift; sourceTree = "<group>"; };
+		3106CE14 /* CellularProbeShim.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = CellularProbeShim.m; sourceTree = "<group>"; };
+		3106CE21 /* CellularProbeShim.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CellularProbeShim.h; sourceTree = "<group>"; };
+		3106CE22 /* CoreTelephonyClient.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CoreTelephonyClient.h; sourceTree = "<group>"; };
+		3106CE23 /* CTXPCServiceSubscriptionContext.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTXPCServiceSubscriptionContext.h; sourceTree = "<group>"; };
+		3106CE24 /* CTXPCContexts.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTXPCContexts.h; sourceTree = "<group>"; };
+		3106CE25 /* CTXPCContextInfo.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTXPCContextInfo.h; sourceTree = "<group>"; };
+		3106CE26 /* CTXPCServiceSubscriptionInfo.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTXPCServiceSubscriptionInfo.h; sourceTree = "<group>"; };
+		3106CE27 /* CTServiceDescriptor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTServiceDescriptor.h; sourceTree = "<group>"; };
+		3106CE28 /* CTServiceDescriptorContainer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTServiceDescriptorContainer.h; sourceTree = "<group>"; };
+		3106CE29 /* CTTelephonyNetworkInfo.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTTelephonyNetworkInfo.h; sourceTree = "<group>"; };
+		3106CE30 /* CTDataStatus.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTDataStatus.h; sourceTree = "<group>"; };
+		3106CE31 /* CTDataStatusBasic.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTDataStatusBasic.h; sourceTree = "<group>"; };
+		3106CE32 /* CTDataConnectionStatus.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTDataConnectionStatus.h; sourceTree = "<group>"; };
+		3106CE33 /* CTDataConnectionAvailabilityStatus.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTDataConnectionAvailabilityStatus.h; sourceTree = "<group>"; };
+		3106CE34 /* CTIMSRegistrationStatus.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = CTIMSRegistrationStatus.h; sourceTree = "<group>"; };
+		3106CE35 /* RadiosPreferences.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = RadiosPreferences.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -580,6 +601,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				3106W931 /* IOKit.framework in Frameworks */,
+				3106CF91 /* CoreTelephony.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -788,6 +810,60 @@
 			path = CardFX;
 			sourceTree = "<group>";
 		};
+		3106CF00 /* CarrierFX */ = {
+			isa = PBXGroup;
+			children = (
+				3106CF11 /* CarrierSwitchModel.swift */,
+				3106CF12 /* CarrierSwitchView.swift */,
+				3106CF13 /* CarrierBackupViews.swift */,
+				3106CF14 /* CarrierDiagnosticsView.swift */,
+				3106CF15 /* CarrierOperationSummaryView.swift */,
+				3106CF16 /* CarrierTheme.swift */,
+				3106CF17 /* CarrierEngine.m */,
+				3106CF18 /* CarrierTelephony.m */,
+				3106CF19 /* CarrierAccessAdapter.m */,
+				3106CF20 /* CarrierEngine.h */,
+				3106CF21 /* WQAccess.h */,
+				3106CF22 /* WQHotdog.h */,
+				3106CF23 /* WQAccessSafety.h */,
+			);
+			path = CarrierFX;
+			sourceTree = "<group>";
+		};
+		3106CE01 /* Head */ = {
+			isa = PBXGroup;
+			children = (
+				3106CE22 /* CoreTelephonyClient.h */,
+				3106CE23 /* CTXPCServiceSubscriptionContext.h */,
+				3106CE24 /* CTXPCContexts.h */,
+				3106CE25 /* CTXPCContextInfo.h */,
+				3106CE26 /* CTXPCServiceSubscriptionInfo.h */,
+				3106CE27 /* CTServiceDescriptor.h */,
+				3106CE28 /* CTServiceDescriptorContainer.h */,
+				3106CE29 /* CTTelephonyNetworkInfo.h */,
+				3106CE30 /* CTDataStatus.h */,
+				3106CE31 /* CTDataStatusBasic.h */,
+				3106CE32 /* CTDataConnectionStatus.h */,
+				3106CE33 /* CTDataConnectionAvailabilityStatus.h */,
+				3106CE34 /* CTIMSRegistrationStatus.h */,
+				3106CE35 /* RadiosPreferences.h */,
+			);
+			path = Head;
+			sourceTree = "<group>";
+		};
+		3106CE00 /* CellularFX */ = {
+			isa = PBXGroup;
+			children = (
+				3106CE11 /* CellularProbe.swift */,
+				3106CE12 /* CellularView.swift */,
+				3106CE13 /* QciLogSearch.swift */,
+				3106CE14 /* CellularProbeShim.m */,
+				3106CE21 /* CellularProbeShim.h */,
+				3106CE01 /* Head */,
+			);
+			path = CellularFX;
+			sourceTree = "<group>";
+		};
 		7BB91EF90A9F407E90E2EBF2 /* Features */ = {
 			isa = PBXGroup;
 			children = (
@@ -801,6 +877,8 @@
 				BA25ED12FF57415890EF994C /* DiagFX */,
 				7120ED2C637C43F49B8DBF51 /* CrossMediaFX */,
 				36160D51F2484405BD2B2067 /* CardFX */,
+				3106CF00 /* CarrierFX */,
+				3106CE00 /* CellularFX */,
 			);
 			path = Features;
 			sourceTree = "<group>";
@@ -846,7 +924,6 @@
 				3105A403 /* exploit */,
 				3105A404 /* views */,
 				3105A405 /* helpers */,
-				3105A406 /* kexploit */,
 				3106W032 /* ThreeOneOSSix.entitlements */,
 				3105A120 /* Localizable.strings */,
 				3105A031 /* Assets.xcassets */,
@@ -943,8 +1020,6 @@
 				3106T315 /* MigrationConfigBackupView.swift */,
 				3106N101 /* NotificationSoundView.swift */,
 				3105D14C /* WiFiShareView.swift */,
-				3105D14D /* UnlockView.swift */,
-				3105D14E /* UnlockBanner.swift */,
 			);
 			path = views;
 			sourceTree = "<group>";
@@ -979,13 +1054,15 @@
 				3106AD05 /* AdLockSentinel.swift */,
 				3106AD06 /* BatteryNativeInfoPolicy.swift */,
 				3105D145 /* DeviceCPU.swift */,
-				3105D146 /* JailbreakDetector.swift */,
 				3105D147 /* RegionKeyPolicy.swift */,
 				3105D148 /* RegionTargets.swift */,
 				3105D149 /* WiFiSharePolicy.swift */,
 				3105D14A /* WiFiShareServer.swift */,
 				3105D14B /* WiFiShareConnection.swift */,
 				3106W033 /* SandboxAccess.swift */,
+				3106AA02 /* AccessActivation.swift */,
+				3106C0D1 /* MGImageReader.h */,
+				3106C0D2 /* MGImageReader.m */,
 				3106HD12 /* Hotd0gAccess.swift */,
 				3106W903 /* SandboxDiagnostics.swift */,
 				3106W924 /* IOSurfaceUAFProbe.swift */,
@@ -1035,7 +1112,6 @@
 				3105F105 /* WallpaperLabService.swift */,
 				3105A106 /* AppIconHelper.m */,
 				3105A107 /* AppIconHelper.h */,
-				3105A202 /* KernelExploit.swift */,
 				3105J201 /* AntiDetection.m */,
 				3105J202 /* DisplayIdentity.h */,
 				3105J203 /* DisplayIdentity.m */,
@@ -1072,29 +1148,6 @@
 				3106C100 /* CrashLogCleaner.swift */,
 			);
 			path = helpers;
-			sourceTree = "<group>";
-		};
-		3105A406 /* kexploit */ = {
-			isa = PBXGroup;
-			children = (
-				3105A080 /* kexploit_opa334.m */,
-				3105A090 /* kexploit_opa334.h */,
-				3105A081 /* offsets.m */,
-				3105A091 /* offsets.h */,
-				3105A082 /* krw.m */,
-				3105A092 /* krw.h */,
-				3105A083 /* kutils.m */,
-				3105A093 /* kutils.h */,
-				3105A084 /* vnode.m */,
-				3105A094 /* vnode.h */,
-				3105A085 /* sandbox_escape.m */,
-				3105A095 /* sandbox_escape.h */,
-				3105A096 /* machine_info.h */,
-				3105A097 /* xpaci.h */,
-				3106C0D1 /* MGImageReader.h */,
-				3106C0D2 /* MGImageReader.m */,
-			);
-			path = kexploit;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -1253,6 +1306,7 @@
 				3106HD01,
 				3106HD11,
 				3106W201,
+				3106AA01,
 				3106W901,
 				3106W905,
 				3106W909,
@@ -1261,8 +1315,8 @@
 				3106W925,
 				3106AD11, 3106AD12, 3106AD13, 3106AD14,
 				3106AD15, 3106AD16, 3106AD17, 3106AD18,
-				3105A210, 3105A220, 3105A221, 3105A222, 3105A223,
-				3105A224, 3105A225,
+				3105A210,
+				
 				3106C0D3, 3106C0D5,
 				3105A226,
 				3105A227,
@@ -1273,7 +1327,6 @@
 				3105A237,
 				3105A238,
 				3105A239,
-				3105A208,
 				3105J200,
 				3105J204,
 				3105J206,
@@ -1404,15 +1457,25 @@
 				3105D243,
 				3105D244,
 				3105D245,
-				3105D246,
 				3105D247,
 				3105D248,
 				3105D249,
 				3105D24A,
 				3105D24B,
 				3105D24C,
-				3105D24D,
-				3105D24E,
+				3106CF51 /* CarrierSwitchModel.swift in Sources */,
+				3106CF52 /* CarrierSwitchView.swift in Sources */,
+				3106CF53 /* CarrierBackupViews.swift in Sources */,
+				3106CF54 /* CarrierDiagnosticsView.swift in Sources */,
+				3106CF55 /* CarrierOperationSummaryView.swift in Sources */,
+				3106CF56 /* CarrierTheme.swift in Sources */,
+				3106CF57 /* CarrierEngine.m in Sources */,
+				3106CF58 /* CarrierTelephony.m in Sources */,
+				3106CF59 /* CarrierAccessAdapter.m in Sources */,
+				3106CE51 /* CellularProbe.swift in Sources */,
+				3106CE52 /* CellularView.swift in Sources */,
+				3106CE53 /* QciLogSearch.swift in Sources */,
+				3106CE54 /* CellularProbeShim.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

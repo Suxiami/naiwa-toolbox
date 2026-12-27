@@ -6,6 +6,12 @@ struct SBXStatusConfig: Codable, Equatable {
     var carrier: String = ""
     var secondaryCarrierOn: Bool = false
     var secondaryCarrier: String = ""
+    /// Carrier badge labels (archive `badgeString`, iOS 27+ only).
+    /// Empty means no badge: the archive entry writes null, exactly as
+    /// before this field existed. Classic struct has no verified badge
+    /// offset, so it never writes these.
+    var carrierBadge: String = ""
+    var secondaryCarrierBadge: String = ""
     var networkTypeOn: Bool = false
     var cellularType: Int = 10
     var timeOn: Bool = false
@@ -34,6 +40,8 @@ struct SBXStatusConfig: Codable, Equatable {
         carrier = try c.decodeIfPresent(String.self, forKey: .carrier) ?? ""
         secondaryCarrierOn = try c.decodeIfPresent(Bool.self, forKey: .secondaryCarrierOn) ?? false
         secondaryCarrier = try c.decodeIfPresent(String.self, forKey: .secondaryCarrier) ?? ""
+        carrierBadge = try c.decodeIfPresent(String.self, forKey: .carrierBadge) ?? ""
+        secondaryCarrierBadge = try c.decodeIfPresent(String.self, forKey: .secondaryCarrierBadge) ?? ""
         networkTypeOn = try c.decodeIfPresent(Bool.self, forKey: .networkTypeOn) ?? false
         cellularType = try c.decodeIfPresent(Int.self, forKey: .cellularType) ?? 10
         timeOn = try c.decodeIfPresent(Bool.self, forKey: .timeOn) ?? false
@@ -63,6 +71,7 @@ struct SBXStatusConfig: Codable, Equatable {
     /// Whether an archive (iOS 27+) write has at least one enabled override.
     var hasAnyArchiveOverride: Bool {
         (carrierOn && !carrier.isEmpty) || (secondaryCarrierOn && !secondaryCarrier.isEmpty)
+            || !carrierBadge.isEmpty || !secondaryCarrierBadge.isEmpty
             || networkTypeOn || (timeOn && !time.isEmpty) || batteryOn || gsmOn
             || secondaryGsmOn || wifiOn || hasHiddenIcons
     }
@@ -131,6 +140,8 @@ enum SBXStatusCore {
     static func validationError(for config: SBXStatusConfig) -> String? {
         let carrierOK = !config.carrier.contains("\0") && config.carrier.count <= maxCarrierCharacters
         let secondaryOK = !config.secondaryCarrier.contains("\0") && config.secondaryCarrier.count <= maxCarrierCharacters
+            && !config.carrierBadge.contains("\0") && config.carrierBadge.count <= maxCarrierCharacters
+            && !config.secondaryCarrierBadge.contains("\0") && config.secondaryCarrierBadge.count <= maxCarrierCharacters
         let timeOK = !config.time.contains("\0") && config.time.count <= 64
             && config.time.lengthOfBytes(using: .utf8) < sizeTimeString
         guard carrierOK, secondaryOK else { return "sbx.error.carrierTooLong" }
@@ -147,6 +158,8 @@ enum SBXStatusCore {
         var out = config
         out.carrier = cleanString(config.carrier, maxCharacters: maxCarrierCharacters, maxUTF8Bytes: 99)
         out.secondaryCarrier = cleanString(config.secondaryCarrier, maxCharacters: maxCarrierCharacters, maxUTF8Bytes: 99)
+        out.carrierBadge = cleanString(config.carrierBadge, maxCharacters: maxCarrierCharacters, maxUTF8Bytes: 99)
+        out.secondaryCarrierBadge = cleanString(config.secondaryCarrierBadge, maxCharacters: maxCarrierCharacters, maxUTF8Bytes: 99)
         out.time = cleanString(config.time, maxCharacters: 64, maxUTF8Bytes: sizeTimeString - 1)
         out.cellularType = min(15, max(0, config.cellularType))
         out.battery = min(100, max(0, config.battery))

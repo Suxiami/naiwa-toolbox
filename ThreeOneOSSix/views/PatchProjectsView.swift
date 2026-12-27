@@ -30,6 +30,7 @@ struct PatchProjectsView: View {
     @State private var wallpaperPackages: [WallpaperStagedPackage] = []
     @State private var wallpaperImportFeedback: WallpaperImportFeedback?
     @State private var wallpaperPendingDeletion: WallpaperStagedPackage?
+    @State private var pendingRemoteImportURL: URL?
     @State private var isImportingWallpapers = false
     @State private var showSimulatedWallpaperDetail = false
     @State private var simulatedWallpaperDetailGate = OneShotPresentationGate()
@@ -273,6 +274,29 @@ struct PatchProjectsView: View {
                     secondaryButton: .cancel(Text(language.text("common.cancel")))
                 )
             }
+            .confirmationDialog(
+                language.text("patch.remote_import_confirm_title"),
+                isPresented: .init(
+                    get: { pendingRemoteImportURL != nil },
+                    set: { if !$0 { pendingRemoteImportURL = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button(language.text("patch.remote_import_confirm_action")) {
+                    if let url = pendingRemoteImportURL {
+                        pendingRemoteImportURL = nil
+                        store.importPackage(from: .remote(url))
+                    }
+                }
+                Button(language.text("common.cancel"), role: .cancel) {
+                    pendingRemoteImportURL = nil
+                }
+            } message: {
+                Text(language.text(
+                    "patch.remote_import_confirm_message",
+                    pendingRemoteImportURL?.absoluteString ?? ""
+                ))
+            }
             .onAppear {
                 reloadWallpaperPackages()
                 consumeExternalImport()
@@ -304,6 +328,12 @@ struct PatchProjectsView: View {
     private func consumeExternalImport() {
         guard let request = draftCoordinator.importRequest else { return }
         draftCoordinator.clearImport()
+        // Remote (deep-link) imports need explicit source confirmation
+        // showing the full URL before anything is downloaded.
+        if case .remote(let url) = request.source {
+            pendingRemoteImportURL = url
+            return
+        }
         store.importPackage(from: request.source)
     }
 

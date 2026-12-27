@@ -186,16 +186,8 @@ final class SBXStatusStore {
             throw SBXStatusStoreError.nothingToApply
         }
 
-        let payload: Data
         if useArchive {
-            let archiveData = SBXStatusArchiveCore.data(from: config)
-            guard SBXStatusArchiveCore.validateArchiveBytes(archiveData) == nil else {
-                throw SBXStatusStoreError.preflightFailed
-            }
             try preflightArchiveOnSystem()
-            payload = archiveData
-        } else {
-            payload = SBXStatusCore.serialize(config)
         }
 
         var index = loadIndex() ?? SBXStatusBackupIndex()
@@ -204,6 +196,30 @@ final class SBXStatusStore {
 
         try SandboxAccess.withGrant(directory: springBoardDirectory, writable: true) {
             let existed = try verifyTargetBeforeWrite(targetPath)
+            let payload: Data
+            if useArchive {
+                // Merge the existing cellular entries' untouched fields
+                // (signal bars, network type, carrier name) so a badge-only
+                // edit does not rewrite them with hardcoded defaults. The
+                // archive as a whole is still rebuilt from this page's
+                // config; the UI discloses that.
+                let existingData = existed
+                    ? (try? Data(contentsOf: URL(fileURLWithPath: targetPath)))
+                    : nil
+                let existing = existingData.map {
+                    SBXStatusArchiveCore.existingCellular(from: $0)
+                } ?? [:]
+                let archiveData = SBXStatusArchiveCore.data(
+                    from: config,
+                    existingCellular: existing
+                )
+                guard SBXStatusArchiveCore.validateArchiveBytes(archiveData) == nil else {
+                    throw SBXStatusStoreError.preflightFailed
+                }
+                payload = archiveData
+            } else {
+                payload = SBXStatusCore.serialize(config)
+            }
             let record = try VerifiedFileWriter.write(
                 payload,
                 to: URL(fileURLWithPath: targetPath),

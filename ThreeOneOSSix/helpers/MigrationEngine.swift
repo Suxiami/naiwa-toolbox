@@ -25,6 +25,21 @@ actor MigrationEngine {
 
         let sourcePath = (source.containerPath as NSString).standardizingPath
         let targetPath = (target.containerPath as NSString).standardizingPath
+        // Binding + self-migration guards at the engine boundary, not only
+        // in the picker/resolver: mismatched structs must never copy A->B
+        // under B's label, and replace/exchange onto itself is refused.
+        guard source.bundleID != target.bundleID, sourcePath != targetPath else {
+            throw EngineError.containerUnavailable("source and target are the same app/container")
+        }
+        guard !AppSaveBackupService.protectedBundleIDs.contains(target.bundleID) else {
+            throw EngineError.containerUnavailable("protected target bundle")
+        }
+        guard ContainerStore.isApplicationContainerPath(sourcePath),
+              ContainerStore.isApplicationContainerPath(targetPath),
+              ContainerStore.containerMatchesBundle(path: sourcePath, bundleID: source.bundleID),
+              ContainerStore.containerMatchesBundle(path: targetPath, bundleID: target.bundleID) else {
+            throw EngineError.containerUnavailable("container does not match bundle")
+        }
         let srcRootFD = try MigrationDirFD.openRoot(sourcePath)
         close(srcRootFD)
         let dstRootFD = try MigrationDirFD.openRoot(targetPath)
@@ -541,6 +556,20 @@ actor MigrationEngine {
     /// every deletion is unlinkat relative to a verified O_NOFOLLOW parent fd
     /// after fstatat + realpath containment checks. Symlinks are skipped.
     private func sweepTargetOnly(plan: MigrationPlan) throws -> [String] {
+        // Defense in depth: never sweep a mapping whose source root has no
+        // record in the plan (e.g. a checkpoint written by an older build
+        // that skipped a vanished source). Sweeping it would delete the
+        // whole target tree against an empty source manifest.
+        let plannedSourcePaths = Set(plan.files.map {
+            MigrationPathMath.normalizeRelativePath($0.relativePath, allowEmpty: true) ?? $0.relativePath
+        })
+        for mapping in plan.mappings {
+            guard plannedSourcePaths.contains(mapping.sourceRelativePath) else {
+                throw EngineError.containerUnavailable(
+                    "sweep refused: no source manifest for mapping \(mapping.sourceRelativePath)"
+                )
+            }
+        }
         let rootPath = MigrationPathMath.canonicalContainerPath(plan.targetContainerPath)
         let rootFD = try MigrationDirFD.openRoot(rootPath)
         defer { close(rootFD) }

@@ -191,6 +191,22 @@ enum PFXCameraSwitchesCore {
             systemImage: "viewfinder.circle",
             minOSMajor: 26,
             maxIPhoneMajor: 17
+        ),
+        // Personal Photographer (iOS 27+): main key is the integer 1, not a
+        // Bool — keep the exact upstream value types. Turning off removes
+        // all three owned keys; snapshot restore brings back originals.
+        PFXPreferenceSpec(
+            key: "CAMFeatureDevelopmentPersonalPhotographerSupported",
+            activeValue: 1,
+            companionKeys: [
+                "CAMFeatureDevelopmentPersonalPhotographerInVideoModeSupported": true,
+                "CAMFeatureDevelopmentAlwaysShowPersonalPhotographerCaptureButton": true
+            ],
+            group: "cameraFeatures",
+            titleKey: "pfx.cam.personal_photographer.title",
+            subtitleKey: "pfx.cam.personal_photographer.sub",
+            systemImage: "person.crop.rectangle.fill",
+            minOSMajor: 27
         )
     ]
 

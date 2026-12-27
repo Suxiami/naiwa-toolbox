@@ -1,5 +1,25 @@
 import AppIntents
 import Foundation
+import SwiftUI
+
+/// Bridges AppIntents to the root view: the respring method needs a live
+/// WebKit view, so these intents open the app and the root presents
+/// `RespringHTMLView` (same 8-second safety fallback as `RespringButton`).
+/// State lives on the singleton so a request fired before the root view
+/// appears is still honoured on appear.
+final class SBXRespringRequestCenter: ObservableObject {
+    static let shared = SBXRespringRequestCenter()
+
+    @Published var isRespringRequested = false
+
+    private init() {}
+
+    func requestRespring() {
+        DispatchQueue.main.async { [weak self] in
+            self?.isRespringRequested = true
+        }
+    }
+}
 
 @available(iOS 16.0, *)
 struct SBXBadgeAppEntity: AppEntity {
@@ -100,6 +120,37 @@ struct SBXClearAllBadgesIntent: AppIntent {
 }
 
 @available(iOS 16.0, *)
+struct SBXClearAllBadgesAndRespringIntent: AppIntent {
+    static var title: LocalizedStringResource = "Clear All Badges and Respring"
+    static var description = IntentDescription("Clears all Home Screen red notification badges, then resprings so the change applies immediately.")
+    // Respring needs the in-app WebKit view; opening the app is required.
+    static let openAppWhenRun = true
+
+    init() {}
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        // Clear first: if clearing throws, do not respring on stale data.
+        try SBXBadgeStore.shared.clearAllBadges()
+        SBXRespringRequestCenter.shared.requestRespring()
+        return .result(dialog: IntentDialog(stringLiteral: "All badge data cleared. Respringing to apply."))
+    }
+}
+
+@available(iOS 16.0, *)
+struct SBXRespringIntent: AppIntent {
+    static var title: LocalizedStringResource = "Respring"
+    static var description = IntentDescription("Resprings the Home Screen without rebooting the device.")
+    static let openAppWhenRun = true
+
+    init() {}
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        SBXRespringRequestCenter.shared.requestRespring()
+        return .result(dialog: IntentDialog(stringLiteral: "Respringing."))
+    }
+}
+
+@available(iOS 16.0, *)
 struct SBXBadgeShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -119,6 +170,24 @@ struct SBXBadgeShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Clear All App Badges",
             systemImageName: "bell.slash"
+        )
+        AppShortcut(
+            intent: SBXClearAllBadgesAndRespringIntent(),
+            phrases: [
+                "Clear all badges and respring in \(.applicationName)",
+                "Clear badges and respring with \(.applicationName)",
+            ],
+            shortTitle: "Clear Badges + Respring",
+            systemImageName: "checkmark.circle"
+        )
+        AppShortcut(
+            intent: SBXRespringIntent(),
+            phrases: [
+                "Respring in \(.applicationName)",
+                "Respring with \(.applicationName)",
+            ],
+            shortTitle: "Respring",
+            systemImageName: "arrow.triangle.2.circlepath"
         )
     }
 }

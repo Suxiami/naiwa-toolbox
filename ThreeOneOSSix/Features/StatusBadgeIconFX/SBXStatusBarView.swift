@@ -36,6 +36,14 @@ struct SBXStatusPreviewBar: View {
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)
                     .frame(maxWidth: 130, alignment: .leading)
+                if !config.carrierBadge.isEmpty {
+                    Text(config.carrierBadge)
+                        .font(.system(size: 10, weight: .bold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.white.opacity(0.25), in: Capsule())
+                }
                 if config.networkTypeOn {
                     Text(SBXStatusCore.cellularTypeLabel(for: config.cellularType))
                         .font(.system(size: 11, weight: .bold))
@@ -218,6 +226,27 @@ struct SBXStatusBarView: View {
                 if config.secondaryCarrierOn {
                     TextField(language.text("sbx.status.carrierText"), text: $config.secondaryCarrier)
                         .textInputAutocapitalization(.never)
+                }
+
+                // Carrier badge labels: empty field = no badge (archive
+                // writes null). Archive-only, like network type above.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(language.text("sbx.status.carrierBadge"))
+                        .font(.subheadline)
+                    TextField(language.text("sbx.status.carrierBadgeText"), text: $config.carrierBadge)
+                        .textInputAutocapitalization(.never)
+                    Text(language.text("sbx.status.carrierBadgeHint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(language.text("sbx.status.secondaryCarrierBadge"))
+                        .font(.subheadline)
+                    TextField(language.text("sbx.status.carrierBadgeText"), text: $config.secondaryCarrierBadge)
+                        .textInputAutocapitalization(.never)
+                    Text(language.text("sbx.status.carrierBadgeHint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 FXCapsuleToggle(

@@ -122,12 +122,14 @@ enum GrantRetry {
         backend: String,
         grant: (String) -> Int64,
         invalidate: () -> Void,
+        release: (Int64) -> Void = { _ in },
         body: () throws -> T
     ) throws -> T {
         let firstGrant = grant(directory)
         guard firstGrant >= 0 else {
             throw GrantFailure.denied(code: firstGrant, path: directory, backend: backend)
         }
+        defer { release(firstGrant) }
         do {
             return try body()
         } catch {
@@ -137,6 +139,7 @@ enum GrantRetry {
             guard retryGrant >= 0 else {
                 throw GrantFailure.denied(code: retryGrant, path: directory, backend: backend)
             }
+            defer { release(retryGrant) }
             do {
                 return try body()
             } catch {

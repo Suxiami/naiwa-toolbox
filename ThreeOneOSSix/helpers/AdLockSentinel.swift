@@ -43,7 +43,10 @@ enum AdLockSentinel {
         var visited = 0
         for case let item as URL in enumerator {
             visited += 1
-            if visited > maximumEntries { break }
+            // Fail closed: budget exhausted means a locked directory may
+            // still hide deeper in the subtree. Report "locked" so callers
+            // skip the whole subtree instead of hollowing it out.
+            if visited > maximumEntries { return true }
             let values = try? item.resourceValues(forKeys: [.isDirectoryKey])
             guard values?.isDirectory == true else { continue }
             if hasSentinelDirectly(under: item.path) {

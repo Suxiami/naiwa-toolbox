@@ -5,14 +5,15 @@ import UIKit
 /// implementation). When the local icon probe yields nothing (clone apps,
 /// enterprise installs), query the iTunes lookup API by bundle ID and cache
 /// the artwork URL in UserDefaults so later runs hit the network only when
-/// the URL changes. Gated by a settings toggle; failures are silent — the
+/// the URL changes. Opt-in only (default off: enabling sends bundle IDs to
+/// Apple); failures are silent — the
 /// row simply keeps its placeholder glyph.
 enum StoreIconFallbackService {
 
     static let enabledKey = "storeicon.fallback.enabled"
 
     static var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
+        UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? false
     }
 
     static func setEnabled(_ value: Bool) {

@@ -133,6 +133,10 @@ final class HLXStore: @unchecked Sendable {
     // MARK: - Local transforms
 
     func applyTransform(_ kind: HLXTransformKind) throws {
+        try FXLayoutCore.withIconStateLock { try applyTransformLocked(kind) }
+    }
+
+    private func applyTransformLocked(_ kind: HLXTransformKind) throws {
         // Transform and apply inside a single writable grant so the pre-write
         // automatic snapshot always matches the exact layout being replaced.
         try SandboxAccess.withGrant(directory: Self.springBoardDirectory, writable: true) {
@@ -147,6 +151,7 @@ final class HLXStore: @unchecked Sendable {
             let binary = try PropertyListSerialization.data(fromPropertyList: newRoot, format: .binary, options: 0)
             try createAutomaticSnapshot(layout: current.layout)
             try writeLayoutPairTransactionally(binary, reason: "HLX transform \(kind.rawValue)")
+            FXLayoutCore.recordIconStateWrite(writer: "hlx")
         }
     }
 
@@ -397,6 +402,30 @@ final class HLXStore: @unchecked Sendable {
     /// Returns the number of uninstalled-app String slots removed (0 if toggle off).
     @discardableResult
     func restoreSnapshot(id: UUID, removeUninstalled: Bool) throws -> Int {
+        try FXLayoutCore.withIconStateLock {
+            try restoreSnapshotLocked(id: id, removeUninstalled: removeUninstalled)
+        }
+    }
+
+    /// True when this snapshot predates the icon-theme module's latest
+    /// IconState write; restoring it would erase those theme changes.
+    func snapshotMayEraseIconThemeChanges(id: UUID) -> Bool {
+        guard let meta = storedMeta(id: id) else { return false }
+        return FXLayoutCore.snapshotPredatesOtherWrite(
+            snapshotDate: meta.createdAt,
+            restoringWriter: "hlx"
+        )
+    }
+
+    func factoryOriginalMayEraseIconThemeChanges() -> Bool {
+        guard let record = originalBackupRecord() else { return false }
+        return FXLayoutCore.snapshotPredatesOtherWrite(
+            snapshotDate: record.createdAt,
+            restoringWriter: "hlx"
+        )
+    }
+
+    private func restoreSnapshotLocked(id: UUID, removeUninstalled: Bool) throws -> Int {
         guard let meta = storedMeta(id: id) else { throw HLXStoreError.snapshotMissing }
         let snapshotLayout = try validatedLayout(from: meta)
         var targetLayout = snapshotLayout
@@ -416,6 +445,7 @@ final class HLXStore: @unchecked Sendable {
             let current = try readCurrentIconState()
             try createAutomaticSnapshot(layout: current.layout)
             try writeLayoutPairTransactionally(data, reason: "HLX restore snapshot \(meta.id.uuidString.prefix(8))")
+            FXLayoutCore.recordIconStateWrite(writer: "hlx")
             return removedCount
         }
     }
@@ -435,6 +465,10 @@ final class HLXStore: @unchecked Sendable {
     }
 
     func restoreFactoryOriginal() throws {
+        try FXLayoutCore.withIconStateLock { try restoreFactoryOriginalLocked() }
+    }
+
+    private func restoreFactoryOriginalLocked() throws {
         guard let record = originalBackupRecord() else { throw HLXStoreError.noOriginalBackup }
         try SandboxAccess.withGrant(directory: Self.springBoardDirectory, writable: true) {
             let current = try readCurrentIconState()
@@ -464,6 +498,7 @@ final class HLXStore: @unchecked Sendable {
                     throw HLXStoreError.writeFailed
                 }
             }
+            FXLayoutCore.recordIconStateWrite(writer: "hlx")
         }
     }
 }

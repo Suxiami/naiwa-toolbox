@@ -41,13 +41,11 @@ enum PatchImportRoute {
     }
 
     static func validatedRemoteURL(_ url: URL) -> URL? {
-        guard url.scheme?.lowercased() == "https",
-              url.host != nil,
-              url.user == nil,
-              url.password == nil else {
-            return nil
-        }
-        return url
+        // Same public-HTTPS policy as package repositories: no credentials,
+        // non-443 ports, fragments, localhost/.local or IP-literal hosts.
+        // The confirmation dialog showing the full URL is the second line
+        // of defence for hostnames that resolve unexpectedly.
+        try? PackageRepositoryURLPolicy.validate(url)
     }
 }
 

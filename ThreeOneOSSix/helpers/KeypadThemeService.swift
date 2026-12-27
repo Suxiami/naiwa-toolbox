@@ -324,7 +324,7 @@ enum KeypadThemeService {
         }
 
         let grant = ContainerStore.grantContainerAccess(container)
-        if grant < 0, SandboxAccess.backend != .kernel {
+        if grant < 0 {
             throw KeypadThemeError.accessDenied
         }
         let containerURL = URL(fileURLWithPath: container, isDirectory: true)

@@ -146,6 +146,10 @@ struct PFXPreferenceSpec: Identifiable {
 /// (which must be removed on restore).
 struct PFXPreferenceSnapshot {
     let domain: PFXPreferenceDomain
+    /// Page scope that owns this snapshot (e.g. "liquidGlass" vs
+    /// "systemTweaks" sharing `.GlobalPreferences`). Snapshots are stored
+    /// per scope so one page's restore never touches another page's keys.
+    var scope: String = "default"
     let snapshotID: UUID
     let createdAt: Date
     let snapshotValues: [String: Any?]
@@ -153,6 +157,23 @@ struct PFXPreferenceSnapshot {
 
     var ownedKeys: Set<String> {
         Set(snapshotValues.keys).union(presentInSnapshot)
+    }
+
+    /// Copy limited to `keys` (used to split a legacy shared snapshot
+    /// between pages by their owned-key sets).
+    func filtered(to keys: Set<String>) -> PFXPreferenceSnapshot {
+        var values: [String: Any?] = [:]
+        for key in ownedKeys.intersection(keys) {
+            values.updateValue(snapshotValues[key].flatMap { $0 }, forKey: key)
+        }
+        return PFXPreferenceSnapshot(
+            domain: domain,
+            scope: scope,
+            snapshotID: snapshotID,
+            createdAt: createdAt,
+            snapshotValues: values,
+            presentInSnapshot: presentInSnapshot.intersection(keys)
+        )
     }
 
     func restoring(current: [String: Any]) -> [String: Any] {
@@ -255,6 +276,7 @@ enum PFXPreferenceCore {
     /// restore to the true initial baseline.
     static func makeSnapshot(
         domain: PFXPreferenceDomain,
+        scope: String = "default",
         ownedKeys: Set<String>,
         current: [String: Any],
         existing: PFXPreferenceSnapshot? = nil,
@@ -289,6 +311,7 @@ enum PFXPreferenceCore {
 
         return PFXPreferenceSnapshot(
             domain: domain,
+            scope: scope,
             snapshotID: snapshotID,
             createdAt: createdAt,
             snapshotValues: values,
@@ -312,6 +335,7 @@ enum PFXPreferenceCore {
         let payload: [String: Any] = [
             "format": snapshotFormat,
             "domain": snapshot.domain.rawValue,
+            "scope": snapshot.scope,
             "snapshotID": snapshot.snapshotID.uuidString,
             "createdAt": formatter.string(from: snapshot.createdAt),
             "present": presentDict,
@@ -349,6 +373,7 @@ enum PFXPreferenceCore {
         }
         return PFXPreferenceSnapshot(
             domain: domain,
+            scope: dict["scope"] as? String ?? "default",
             snapshotID: uuid,
             createdAt: createdAt,
             snapshotValues: values,

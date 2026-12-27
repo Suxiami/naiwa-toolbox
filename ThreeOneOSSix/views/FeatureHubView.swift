@@ -95,6 +95,26 @@ struct FeatureHubView: View {
                     }
 
                     NavigationLink {
+                        CarrierSwitchView()
+                    } label: {
+                        card(
+                            "home.card.carrier",
+                            detail: "home.card.carrier_detail",
+                            icon: "antenna.radiowaves.left.and.right"
+                        )
+                    }
+
+                    NavigationLink {
+                        CellularView()
+                    } label: {
+                        card(
+                            "home.card.cellular",
+                            detail: "home.card.cellular_detail",
+                            icon: "antenna.radiowaves.left.and.right.circle"
+                        )
+                    }
+
+                    NavigationLink {
                         LaunchArtworkView()
                     } label: {
                         card(
